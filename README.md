@@ -2,7 +2,7 @@
 
 **English** · [中文](#中文)
 
-A mod for the [Herdr](https://herdr.dev) desktop app. It turns the Agents list in the left sidebar into an inbox: the agent that needs you is on top, then the ones that finished while you were away, then the ones still running, and last the ones you have already seen.
+Never miss the agent that needs you. Agents Pro is a mod for the [Herdr](https://herdr.dev) desktop app. It turns the Agents list in the left sidebar into an inbox: the agent that needs you is on top, then the ones that finished while you were away, then the ones still running, and last the ones you have already seen.
 
 ![Agents Pro](preview.png)
 
@@ -66,7 +66,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 
 ## 中文
 
-[Herdr](https://herdr.dev) 桌面 App 的 mod。它把左侧栏的 Agents 列表改成收件箱：
+不再错过等你处理的 agent。Agents Pro 是 [Herdr](https://herdr.dev) 桌面 App 的 mod。它把左侧栏的 Agents 列表改成收件箱：
 
 - 等你处理的 agent 排在最上面。
 - 接着是你离开时已经完成的 agent。

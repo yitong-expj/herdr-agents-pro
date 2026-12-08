@@ -1,0 +1,206 @@
+<!doctype html>
+<!--
+  docs/cover/cover.html: the gallery cover (preview.png) for Agents Pro, 1280x800 CSS px, exported at 2x.
+  The list is redrawn from RECIPE.md's sizes and colors; program icons load from Herdr's own
+  ~/.config/herdr-app/icons (not shipped in this repo). Export: docs/cover/render.sh
+  Updated: 2026-12-08 21:20
+  Version: 1.2
+  1.2: home folder comes from ?home= (no personal path in the file); count 6; list moved left so the callouts fit.
+  1.1: first version.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agents Pro cover</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500&display=block" rel="stylesheet">
+<style>
+  :root {
+    --page: #0A0B0D;
+    --panel: #101114;
+    --fg: #EEEEEF;
+    --dim: #8B8C90;
+    --muted: #9A9B9E;
+    --line: #2A2C31;
+    --input: #3A3C42;
+    --accent: #8FAACC;
+    --red: #E63946;
+    --amber: #D4A036;
+    --mint: #9FE0B4;
+    --ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    --serif: "Instrument Serif", Georgia, serif;
+    --mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 800px; overflow: hidden; background: var(--page); }
+  body { position: relative; color: var(--fg); font-family: var(--ui); -webkit-font-smoothing: antialiased; }
+
+  /* Atmosphere: a red glow where the agent that needs you sits, a cold one under the rest, and grain. */
+  .glow { position: absolute; inset: 0; pointer-events: none;
+    background:
+      radial-gradient(520px 300px at 860px 205px, #E6394630, transparent 70%),
+      radial-gradient(700px 500px at 900px 760px, #8FAACC14, transparent 70%),
+      radial-gradient(900px 700px at 120px 900px, #D4A03610, transparent 70%); }
+  .grain { position: absolute; inset: 0; pointer-events: none; opacity: .22; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"); }
+
+  /* Left: the pitch */
+  .pitch { position: absolute; left: 76px; top: 0; bottom: 0; width: 470px; display: flex; flex-direction: column; justify-content: center; }
+  .kicker { font-family: var(--mono); font-size: 13px; letter-spacing: .22em; text-transform: uppercase; color: var(--dim); display: flex; align-items: center; gap: 12px; }
+  .kicker i { width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 4px #E6394633; }
+  h1 { font-family: var(--serif); font-weight: 400; font-size: 132px; line-height: .9; letter-spacing: -.02em; margin-top: 26px; }
+  h1 em { font-style: italic; color: #F2D9C9; }
+  .tagline { font-family: var(--serif); font-style: italic; font-size: 40px; line-height: 1.12; margin-top: 30px; color: #E4E4E6; }
+  .tagline b { font-weight: 400; color: var(--red); font-style: italic; }
+  .sub { font-size: 17px; line-height: 1.55; color: var(--dim); margin-top: 22px; max-width: 420px; }
+  .feats { margin-top: 34px; display: flex; flex-wrap: wrap; gap: 8px; max-width: 440px; }
+  .feats span { font-family: var(--mono); font-size: 12.5px; color: #C9CACD; padding: 6px 11px; border: 1px solid #FFFFFF1A; border-radius: 999px; background: #FFFFFF06; }
+
+  /* Right: the list, drawn at Herdr's own sizes, then zoomed */
+  .stage { position: absolute; left: 560px; top: 50%; transform: translateY(-50%); }
+  .panel { zoom: 1.62; width: 300px; background: var(--panel); border: 1px solid #FFFFFF12; border-radius: 14px; padding-bottom: 8px;
+    box-shadow: 0 1px 0 #FFFFFF0D inset, 0 30px 60px -20px #000000E6, 0 10px 24px -12px #000000CC; }
+  .head { height: 30px; margin: 6px 8px 0; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 500; color: var(--dim); }
+  .head .n { opacity: .8; margin-left: 6px; }
+  .sortbtn { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; }
+  .list { padding: 0 8px; }
+  .row { height: 46px; padding: 0 8px; gap: 9px; border-radius: 8px; display: flex; align-items: center; }
+  .row.blocked { background: #E6394624; }
+  .slot { width: 22px; height: 22px; flex: none; display: grid; place-items: center; position: relative; }
+  .tile { width: 28px; height: 28px; flex: none; border-radius: 7px; border: 1px solid; display: grid; place-items: center; }
+  .tile img, .tile .tint { width: 16px; height: 16px; display: block; }
+  .tint { background: var(--fg); -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center; }
+  .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .l1 { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.seen .name { color: var(--muted); }
+  .badge { font-size: 10px; font-weight: 500; line-height: 14px; padding: 0 5px; border-radius: 4px; color: var(--accent); background: #8FAACC26; border: 1px solid #8FAACC66; }
+  .session { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .time { font-size: 11.5px; color: var(--dim); flex: none; }
+  .fold { display: flex; align-items: center; color: var(--dim); flex: none; }
+  .helper { height: 26px; padding: 0 8px 0 28px; display: flex; align-items: center; border-radius: 7px; }
+  .tree { align-self: flex-start; margin-top: -4px; width: 9px; height: 17px; margin-right: 4px; border-left: 1.5px solid var(--input); border-bottom: 1.5px solid var(--input); border-bottom-left-radius: 6px; flex: none; }
+  .helper .hname { flex: 1; font-size: 13px; color: var(--muted); }
+
+  /* Status marks (RECIPE.md "Status mark") */
+  .m-blocked { width: 20px; height: 20px; border-radius: 50%; border: 3px solid #E6394659; display: grid; place-items: center; }
+  .m-blocked::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+  .m-done { width: 19px; height: 19px; border-radius: 50%; background: #2B4635; border: 1px solid #8FD8A847; display: grid; place-items: center; }
+  .m-done svg { width: 11px; height: 11px; color: var(--mint); }
+  .m-done.seen { background: #2B46358C; border-color: #8FD8A826; }
+  .m-done.seen svg { color: #9FE0B48C; }
+  .unread { position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
+  .ring { position: relative; }
+  .ring i { position: absolute; border-radius: 50%; }
+
+  /* Callouts: the inbox order, numbered */
+  .callouts { position: absolute; top: 0; left: calc(300px * 1.62 + 22px); width: 190px; height: 100%; }
+  .co { position: absolute; left: 0; display: flex; align-items: stretch; gap: 12px; }
+  .co .br { width: 9px; border: 1.5px solid currentColor; border-left: none; border-radius: 0 6px 6px 0; opacity: .7; }
+  .co .lab { display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+  .co .num { font-family: var(--mono); font-size: 12px; letter-spacing: .12em; opacity: .8; }
+  .co .what { font-family: var(--serif); font-size: 24px; line-height: 1; color: var(--fg); white-space: nowrap; }
+  .co.c1 { color: var(--red); } .co.c2 { color: var(--mint); } .co.c3 { color: var(--amber); } .co.c4 { color: #7D7F85; }
+  .co.c4 .what { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="glow"></div>
+
+<section class="pitch">
+  <div class="kicker"><i></i>A mod for Herdr</div>
+  <h1>Agents<br><em>Pro</em></h1>
+  <p class="tagline">The agent that <b>needs you</b><br>is always on top.</p>
+  <p class="sub">Herdr's Agents list, sorted like an inbox. Finished while you were away? It keeps a red dot until you look.</p>
+  <div class="feats"><span>pins</span><span>helper trees</span><span>remote badges</span><span>keys follow the order</span><span>no network</span></div>
+</section>
+
+<div class="stage">
+  <div class="panel" id="panel">
+    <div class="head">
+      <div>Agents<span class="n">6</span></div>
+      <div class="sortbtn" id="sort"></div>
+    </div>
+    <div class="list" id="list"></div>
+  </div>
+  <div class="callouts" id="callouts"></div>
+</div>
+
+<div class="grain"></div>
+
+<script>
+// Herdr's files live in the home folder; render.sh passes it as ?home=/Users/you
+const HOME = new URLSearchParams(location.search).get("home") ?? "";
+const ICONS = `file://${HOME}/.config/herdr-app/icons/`;
+const CHROME = `file://${HOME}/.config/herdr-app/mods/workspace-chrome/`;
+document.getElementById("sort").innerHTML = `<span class="tint" style="width:15px;height:15px;background:var(--dim);-webkit-mask-image:url('${CHROME}clock.svg')"></span>`;
+// Row data: what the list would show with agents in all four states.
+const ROWS = [
+  { s: "blocked", space: "api-server", session: "Run the migration on staging?", time: "<1m", icon: "codex", brand: "#10A37F", group: 1 },
+  { s: "done", space: "docs-site", badge: "vps", session: "Rewrite the install guide", time: "2m", icon: "gemini", tint: true, brand: "#8E75B2", group: 2 },
+  { s: "done", space: "web-app", session: "Fix the Cart and Payment totals", time: "5m", icon: "claude", brand: "#D97757", group: 2 },
+  { s: "working", space: "mobile-app", session: "Add dark mode to settings", time: "8m", icon: "cursor", tint: true, brand: "#EDE3D0", group: 3,
+    helper: { name: "test-runner", icon: "opencode", tint: true } },
+  { s: "working", space: "infra", session: "Bump the Terraform providers", time: "12m", icon: "amp", brand: "#F34E3F", group: 3 },
+  { s: "idle", space: "design-system", session: "Update the button tokens", time: "1h", icon: "kiro", brand: "#9046FF", group: 4 },
+];
+const LABELS = { 1: "Needs you", 2: "Done while away", 3: "Still running", 4: "Seen" };
+
+const check = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7 9.5 16.5 5 12"/></svg>`;
+function icon(name, tint, size = 16) {
+  return tint
+    ? `<span class="tint" style="width:${size}px;height:${size}px;-webkit-mask-image:url('${ICONS}${name}.svg')"></span>`
+    : `<img src="${ICONS}${name}.svg" style="width:${size}px;height:${size}px">`;
+}
+// The running "pixel ring", frozen at one frame: 12 dots, a 4-step comet tail (agents.js RING_*).
+function ring(k = 1, head = 2) {
+  const N = 12, s = 19 * k, r = 6.5 * k, dot = 2 * k, lit = 2.6 * k, c = s / 2, alpha = ["FF", "B8", "7A", "4D"];
+  let out = `<div class="ring" style="width:${s}px;height:${s}px">`;
+  for (let j = 0; j < N; j++) {
+    const a = -Math.PI / 2 + (2 * Math.PI * j) / N, x = c + r * Math.cos(a), y = c + r * Math.sin(a);
+    out += `<i style="left:${x - dot / 2}px;top:${y - dot / 2}px;width:${dot}px;height:${dot}px;background:#D4A03640"></i>`;
+    const d = (head - j + N) % N;
+    if (d < 4) out += `<i style="left:${x - lit / 2}px;top:${y - lit / 2}px;width:${lit}px;height:${lit}px;background:#D4A036${alpha[d]}"></i>`;
+  }
+  return out + "</div>";
+}
+function mark(s) {
+  if (s === "blocked") return `<div class="m-blocked"></div>`;
+  if (s === "working") return ring();
+  const seen = s === "idle";
+  return `<div class="m-done${seen ? " seen" : ""}">${check}</div>${seen ? "" : `<i class="unread"></i>`}`;
+}
+const chevron = `<span class="tint" style="width:11px;height:11px;background:var(--dim);-webkit-mask-image:url('${CHROME}chevron-down.svg')"></span>`;
+
+document.getElementById("list").innerHTML = ROWS.map((a, i) => {
+  const row = `<div class="row ${a.s === "blocked" ? "blocked" : ""} ${a.s === "idle" ? "seen" : ""}" data-g="${a.group}">
+    <div class="slot">${mark(a.s)}</div>
+    <div class="tile" style="background:${a.brand}1C;border-color:${a.brand}73">${icon(a.icon, a.tint)}</div>
+    <div class="text"><div class="l1"><span class="name">${a.space}</span>${a.badge ? `<span class="badge">${a.badge}</span>` : ""}</div>
+      <div class="session">${a.session}</div></div>
+    ${a.helper ? `<span class="fold">${chevron}</span>` : ""}
+    <span class="time">${a.time}</span></div>`;
+  const helper = a.helper ? `<div class="helper" data-g="${a.group}"><div class="tree"></div>
+    <span style="margin-right:8px;display:flex">${icon(a.helper.icon, a.helper.tint, 14)}</span>
+    <span class="hname">${a.helper.name}</span><div class="slot" style="width:15px;height:15px">${ring(0.7, 7)}</div></div>` : "";
+  return row + helper;
+}).join("");
+
+// Brackets beside each group, measured from the drawn rows (the panel is zoomed, so scale by its zoom).
+const zoom = parseFloat(getComputedStyle(document.getElementById("panel")).zoom) || 1;
+const stage = document.querySelector(".stage").getBoundingClientRect();
+const out = [];
+for (const g of [1, 2, 3, 4]) {
+  const els = [...document.querySelectorAll(`[data-g="${g}"]`)].map(e => e.getBoundingClientRect());
+  let top = Math.min(...els.map(r => r.top)), bottom = Math.max(...els.map(r => r.bottom));
+  // getBoundingClientRect already reports zoomed pixels in current Chrome; fall back if it doesn't.
+  if (bottom - top < 30) { top *= zoom; bottom *= zoom; }
+  top -= stage.top; bottom -= stage.top;
+  out.push(`<div class="co c${g}" style="top:${top + 6}px;height:${bottom - top - 12}px">
+    <div class="br"></div><div class="lab"><span class="num">0${g}</span><span class="what">${LABELS[g]}</span></div></div>`);
+}
+document.getElementById("callouts").innerHTML = out.join("");
+document.fonts.ready.then(() => document.body.dataset.ready = "1");
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Agents Pro
 
-The Agents list in Herdr's left sidebar, turned into an inbox: one flat list where the agent that needs you is on top, then the ones that finished while you were away, then the ones still running, and last the ones you have already seen. Each row shows a status mark, the agent's icon on a brand-colored tile, the space name with a machine badge for remote agents, the session title, and how long it has been in that state. A finished agent keeps a small red dot until you look at it.
+Never miss the agent that needs you. Herdr's Agents list becomes an inbox: the agent waiting on you sits on top, then the ones that finished while you were away (with a red dot), then the ones still running, then the ones you've seen. Your agent keys follow the same order.
 
 ![Agents Pro](preview.png)
 
