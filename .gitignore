@@ -1,0 +1,5 @@
+# Written by Herdr for editors; Herdr recreates them in every mod folder.
+mods/agents-pro/gpui-kit.d.ts
+mods/agents-pro/jsconfig.json
+.DS_Store
+tools/
