@@ -4,8 +4,12 @@
 // helper/helper.js, a script for macOS's own JavaScript for Automation: this module starts it with
 // /usr/bin/osascript in the background and talks to it through files in data/agents-pro/.
 // Nothing to build or install. No network.
-// Updated: 2026-12-12 22:25
-// Version: 1.7
+// Updated: 2026-12-12 23:04
+// Version: 1.9
+// 1.9: setAppKey refuses a chord any keys.json line has, even one for the same command (it used to take
+//      that line over, and a later Reset would have rewritten it); its own line is rewritten in place.
+// 1.8: chords are compared in one spelling (canonKeys: ctrl-alt-shift-cmd order), so "cmd-alt-h" in keys.json
+//      and a recorded "alt-cmd-h" are the same key; boundChords() lists every chord keys.json binds.
 // 1.7: one global shortcut again (globalKey, ⌃⌥O); previous and next are in-app shortcuts: they are
 //      Herdr's own keys.json bindings for agent.prev and agent.next, which this module reads and
 //      rewrites (only those two lines; the old file is kept as data/agents-pro/keys.json.bak).
@@ -35,6 +39,18 @@ const OLD_DEFAULT_HOTKEY = "ctrl-alt-j";
 export const APP_SHORTCUTS = ["prev", "next"];
 export const APP_DEFAULTS = { prev: "ctrl-alt-up", next: "ctrl-alt-down" };
 const APP_ACTIONS = { prev: "agent.prev", next: "agent.next" };
+
+// One spelling per chord: modifiers in ctrl-alt-shift-cmd order, aliases folded ("cmd-alt-h" -> "alt-cmd-h").
+const MOD_ORDER = ["ctrl", "alt", "shift", "cmd"];
+const MOD_ALIAS = { control: "ctrl", option: "alt", super: "cmd", platform: "cmd", command: "cmd" };
+export function canonKeys(s) {
+  const parts = String(s).toLowerCase().split("-");
+  let key = parts.pop();
+  if (key === "" && parts.at(-1) === "") { parts.pop(); key = "-"; }
+  const mods = new Set(parts.map(m => MOD_ALIAS[m] ?? m));
+  return [...MOD_ORDER.filter(m => mods.has(m)), ...[...mods].filter(m => !MOD_ORDER.includes(m)), key].join("-");
+}
+const sameKeys = (a, b) => canonKeys(a) === canonKeys(b);
 export const supported = () => window()?.platform === "macos";
 
 const DIR = () => `${appHome()}/data/agents-pro`;
@@ -87,8 +103,18 @@ export async function appKeyState() {
   try { global = (await readKeys()).json.global ?? {}; } catch {}
   return Object.fromEntries(APP_SHORTCUTS.map(n => {
     const keys = current.appKeys[n];
-    return [n, { keys, bound: global[keys] === APP_ACTIONS[n] }];
+    return [n, { keys, bound: Object.entries(global).some(([k, v]) => v === APP_ACTIONS[n] && sameKeys(k, keys)) }];
   }));
+}
+
+// Every single chord keys.json binds, in any section (sequences like "ctrl-k ctrl-s" left out).
+export async function boundChords() {
+  try {
+    const { json } = await readKeys();
+    const all = new Set();
+    for (const map of Object.values(json)) for (const k of Object.keys(map ?? {})) if (!k.includes(" ")) all.add(k);
+    return [...all];
+  } catch { return []; }
 }
 
 // Binds an in-app shortcut in keys.json: the line this mod wrote before (if it still runs that action)
@@ -98,17 +124,21 @@ export async function setAppKey(name, keys) {
   const action = APP_ACTIONS[name];
   let text, json;
   try { ({ text, json } = await readKeys()); } catch (e) { return { ok: false, why: `couldn't read keys.json (${e})` }; }
-  for (const [section, map] of Object.entries(json)) {
-    const used = map?.[keys];
-    if (used === undefined || (section === "global" && used === action)) continue;
-    const what = typeof used === "string" ? used : used?.command ?? "something";
-    return { ok: false, why: `Herdr already uses it for ${what}${section === "global" ? "" : ` (${section})`}` };
-  }
   const old = current.appKeys[name];
+  const own = (k, v) => sameKeys(k, old) && v === action; // this shortcut's own line in "global"
+  // Any other line with this chord refuses it, even one that runs the same command: taking it over would
+  // let a later change or Reset rewrite a binding the person made themselves.
+  for (const [section, map] of Object.entries(json)) {
+    for (const [k, used] of Object.entries(map ?? {})) {
+      if (!sameKeys(k, keys) || (section === "global" && own(k, used))) continue;
+      const what = typeof used === "string" ? used : used?.command ?? "something";
+      return { ok: false, why: `Herdr already uses it for ${what}${section === "global" ? "" : ` (${section})`}` };
+    }
+  }
   const global = {};
   let placed = false;
   for (const [k, v] of Object.entries(json.global ?? {})) {
-    if ((k === old && v === action) || k === keys) {
+    if (own(k, v)) {
       if (!placed) global[keys] = action;
       placed = true;
       continue;

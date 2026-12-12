@@ -1,8 +1,14 @@
 // agents-pro/settings.js: the Settings dialog behind the gear in the Agents header.
 // Turns notification cards and the global shortcut on or off, and records the shortcuts: the global one
 // (any app) and the two in-app ones (Herdr in front), each group marked with where it works.
-// Updated: 2026-12-12 22:39
-// Version: 1.7
+// Updated: 2026-12-12 23:06
+// Version: 1.11
+// 1.11: Esc while recording only cancels it; Herdr's own Esc binding used to close the whole dialog.
+// 1.10: guards again at every recording start; a keys.json reload drops them (seen after our own save).
+// 1.9: guard actions are named after the chord, a newly saved chord is guarded too, one save at a time.
+// 1.8: while recording, a chord Herdr binds no longer also runs its command: the dialog takes the key
+//      context "AgentsProRecorder", and every chord in keys.json is bound there to an action of this
+//      dialog (the more specific context wins), which records that chord instead.
 // 1.7: the in-app rows say what they do in the list: "Move up" and "Move down" (were Previous, Next);
 //      the group's text names the Agents list.
 // 1.6: two groups, each with a scope tag: "Global shortcut" (ANY APP: Top agent, behind the switch) and
@@ -25,8 +31,8 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, closeOverlay, props, run } from "herdr";
 import {
-  APP_DEFAULTS, APP_SHORTCUTS, GLOBAL_DEFAULT, appKeyState, cardFor, ensure, loadPrefs, prefs, sendCard, setAppKey, setPref,
-  status, supported,
+  APP_DEFAULTS, APP_SHORTCUTS, GLOBAL_DEFAULT, appKeyState, boundChords, canonKeys, cardFor, ensure, loadPrefs, prefs,
+  sendCard, setAppKey, setPref, status, supported,
 } from "./alerts.js";
 
 const GLYPH = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
@@ -47,6 +53,11 @@ export const formatKeys = s => keyParts(s).join("");
 const glyph = (name, size, color) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none().text_color(color);
 
 const LABELS = { top: "Top agent", prev: "Move up", next: "Move down" };
+const RECORDING_CONTEXT = "AgentsProRecorder";
+// The action a guarded chord dispatches, named after the chord itself (hex), so bindings left in the
+// app's keymap by an earlier opening of this dialog still mean the same chord.
+const CANCEL_ACTION = "agents-pro-record-cancel"; // Esc while recording: Herdr would close the whole dialog
+const recordAction = chord => `agents-pro-record-${[...chord].map(c => c.charCodeAt(0).toString(16)).join("")}`;
 
 export class Settings {
   constructor(cx) {
@@ -58,7 +69,13 @@ export class Settings {
     this.helper = null;
     this.appKeys = null;   // appKeyState(): what keys.json does with Previous and Next
     this.ready = false;
-    cx.spawn(async cx => { await loadPrefs(); this.appKeys = await appKeyState(); this.ready = true; cx.notify(); });
+    this.chords = [];      // keys.json's chords, each bound in RECORDING_CONTEXT to recordAction(chord)
+    cx.spawn(async cx => {
+      await loadPrefs();
+      this.appKeys = await appKeyState();
+      this.ready = true;
+      cx.notify();
+    });
     this.refresh(cx);
   }
 
@@ -80,29 +97,72 @@ export class Settings {
 
   // Rewrites the keys.json line of an in-app shortcut; a refusal keeps recording, with the reason shown.
   saveAppKey(name, keys, cx) {
+    if (this.saving) return;
+    this.saving = true;
     cx.spawn(async cx => {
-      const r = await setAppKey(name, keys);
-      if (r.ok) { this.recording = null; this.hint = null; }
-      else this.hint = `${formatKeys(keys)}: ${r.why}. Press another.`;
-      this.appKeys = await appKeyState();
+      try {
+        const r = await setAppKey(name, keys);
+        if (r.ok) { this.recording = null; this.hint = null; }
+        else this.hint = `${formatKeys(keys)}: ${r.why}. Press another.`;
+        this.appKeys = await appKeyState();
+      } finally { this.saving = false; }
       cx.notify();
     });
   }
 
+  startRecording(name, cx) {
+    if (!this.ready) return;
+    this.recording = name;
+    this.hint = null;
+    this.focus.focus();
+    cx.notify();
+    cx.spawn(async cx => { this.guard(cx, await boundChords()); cx.notify(); });
+  }
+
+  // A key event does reach on_key_down, but a chord Herdr binds would run its command as well. So, while
+  // recording, the dialog sits in RECORDING_CONTEXT, where each of those chords is bound to an action of
+  // this dialog instead: GPUI prefers the binding of the deeper context, and the action records the chord.
+  // Done again at every recording start: Herdr rebuilds its keymap whenever keys.json changes (our own
+  // save included) and drops these bindings with it.
+  guard(cx, chords) {
+    this.chords = chords.filter(c => c !== "escape");
+    try {
+      cx.bind_keys([
+        { keystroke: "escape", action: CANCEL_ACTION, context: RECORDING_CONTEXT },
+        ...this.chords.map(keystroke => ({ keystroke, action: recordAction(keystroke), context: RECORDING_CONTEXT })),
+      ]);
+    } catch (e) {
+      console.log(`agents-pro: couldn't guard recording keys: ${e}`);
+      this.chords = [];
+    }
+  }
+
+  cancel(cx) {
+    this.recording = null;
+    this.hint = null;
+    cx.notify();
+  }
+
   key(e, cx) {
-    const name = this.recording;
-    if (!name) return;
+    if (!this.recording) return;
     cx.stop_propagation();
     const key = (e.key ?? "").toLowerCase();
-    if (key === "escape") { this.recording = null; this.hint = null; cx.notify(); return; }
+    if (key === "escape") { this.cancel(cx); return; }
     if (MODIFIER_KEYS.has(key)) return;
     const m = e.modifiers ?? {};
-    if (!m.control && !m.alt && !m.platform) { this.hint = "Use ⌃, ⌥ or ⌘ with the key, so it doesn't take a plain letter."; cx.notify(); return; }
-    const keys = [m.control && "ctrl", m.alt && "alt", m.shift && "shift", m.platform && "cmd", key].filter(Boolean).join("-");
+    this.record([m.control && "ctrl", m.alt && "alt", m.shift && "shift", m.platform && "cmd", key].filter(Boolean).join("-"), cx);
+  }
+
+  record(keys, cx) {
+    const name = this.recording;
+    if (!name || this.saving) return;
+    keys = canonKeys(keys);
+    if (!/(^|-)(ctrl|alt|cmd)-/.test(keys)) { this.hint = "Use ⌃, ⌥ or ⌘ with the key, so it doesn't take a plain letter."; cx.notify(); return; }
     const p = prefs();
     // The global shortcut is taken from every app, Herdr included, so it can't share a chord with an in-app one.
-    const taken = name === "top" ? APP_SHORTCUTS.find(n => p.appKeys[n] === keys)
-      : keys === p.globalKey ? "top" : APP_SHORTCUTS.find(n => n !== name && p.appKeys[n] === keys);
+    const same = k => canonKeys(k) === keys;
+    const taken = name === "top" ? APP_SHORTCUTS.find(n => same(p.appKeys[n]))
+      : same(p.globalKey) ? "top" : APP_SHORTCUTS.find(n => n !== name && same(p.appKeys[n]));
     if (taken) { this.hint = `${formatKeys(keys)} is already "${LABELS[taken]}". Press another.`; cx.notify(); return; }
     if (name !== "top") { this.saveAppKey(name, keys, cx); return; }
     this.recording = null;
@@ -148,7 +208,7 @@ export class Settings {
       .bg(t.surface).border(1).border_color(t.border).text_size(12).font_medium().child(k);
     const field = h_flex().id(`agents-pro-shortcut-${name}`).h(32).pl(5).pr(10).gap(8).rounded(7).items_center().cursor_pointer()
       .bg(t.background).border(1)
-      .on_click((_e, cx) => { if (!this.ready) return; this.recording = name; this.hint = null; this.focus.focus(); cx.notify(); });
+      .on_click((_e, cx) => this.startRecording(name, cx));
     if (this.recording === name) {
       return field.border_dashed().border_color(t.accent).pl(10)
         .child(div().text_size(12).text_color(t.accent).child("Press the new shortcut…"))
@@ -214,8 +274,11 @@ export class Settings {
       sendCard(a ? { ...cardFor(a), state: "wait", summary: "Test card: click to jump to this agent" }
         : { state: "done", project: "Agents Pro", meta: "Test", summary: "No agent open: this card only closes", icon: null, action: null });
     };
-    return v_flex().id("agents-pro-settings").size_full().p(16).gap(12).text_size(13)
+    const root = v_flex().id("agents-pro-settings").size_full().p(16).gap(12).text_size(13)
       .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
+      .when(Boolean(this.recording), el => el.key_context(RECORDING_CONTEXT));
+    return this.chords.reduce((el, chord) => el.on_action(recordAction(chord), (_e, cx) => this.record(chord, cx)),
+      root.on_action(CANCEL_ACTION, (_e, cx) => this.cancel(cx)))
       .child(h_flex().items_center().justify_between()
         .child(div().text_size(15).font_medium().child("Agents Pro"))
         .child(div().id("agents-pro-settings-close").px(6).rounded(6).text_color(t.dim).cursor_pointer()

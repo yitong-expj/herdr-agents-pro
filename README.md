@@ -23,7 +23,7 @@ Claude Code in the recording is real. The other agents are sample terminals that
 - **Settings** (the gear next to the sort button), macOS, all optional:
   - **Notifications**: a small card over every app when an agent needs you, or finishes while you're away. Click it to jump to that agent. Off by default.
   - **Global shortcut** (any app): ⌃⌥O brings Herdr forward on the agent at the top of the list. Off by default.
-  - **Shortcuts in Herdr**: ⌃⌥↑ / ⌃⌥↓ select the agent above or below the current one. Changing them here updates Herdr's own `keys.json`, so its menus show them too.
+  - **Shortcuts in Herdr**: ⌃⌥↑ / ⌃⌥↓ select the agent above or below the current one. Changing them here updates Herdr's own `keys.json`.
 
 ## Install
 
@@ -54,7 +54,7 @@ Mods run as trusted code, so here is what this one does:
 - It makes no network requests.
 - To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses.
 - The list alone runs no programs and writes only its own `localStorage` (state-change times, folded helpers, pending pins).
-- Notifications and the global shortcut are off until you turn them on. On macOS, turning either on runs `helper/helper.js`, a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). The mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, and runs `open -b dev.herdr.app` and Herdr's own CLI. It exits when both are off or Herdr quits. It needs no Accessibility permission.
+- Notifications and the global shortcut are off until you turn them on. On macOS, turning either on runs `helper/helper.js`, a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). The mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, brings Herdr forward, and runs Herdr's own CLI. It exits when both are off or Herdr quits. It needs no Accessibility permission.
 - It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`.
 - Changing a "Shortcuts in Herdr" key rewrites only that key's line in `~/.config/herdr-app/keys.json`; it saves the old file as `data/agents-pro/keys.json.bak` first, and refuses a key you already use.
 
@@ -107,7 +107,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 - **设置**：点排序按钮旁边的齿轮打开。只支持 macOS，每一项都可以不开。
   - **通知**：agent 等你处理，或在你离开时完成，会在所有 App 上方弹出一张小卡片。点卡片就跳到那个 agent。默认关闭。
   - **全局快捷键**（任何 App 里都能用）：⌃⌥O 把 Herdr 切到前台，并选中列表最上面的 agent。默认关闭。
-  - **Herdr 内快捷键**：⌃⌥↑ / ⌃⌥↓ 选中当前 agent 的上一个或下一个。在这里改键，改的是 Herdr 自己的 `keys.json`，所以 Herdr 的菜单也会显示新键。
+  - **Herdr 内快捷键**：⌃⌥↑ / ⌃⌥↓ 选中当前 agent 的上一个或下一个。在这里改键，改的是 Herdr 自己的 `keys.json`。
 
 ## 安装
 
@@ -142,7 +142,7 @@ Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 - 只用列表本身时，它不运行任何程序，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择，以及还没生效的置顶。
 - 通知和全局快捷键默认关闭。在 macOS 上打开任意一项后，它会用系统自带的 `osascript` 在后台运行本文件夹里的脚本 `helper/helper.js`。不用下载，也不用编译。
   - mod 只在启动和停止这个脚本时用 `exec`，用到 `/bin/sh`、`/bin/kill`、`/bin/sleep`。
-  - 脚本负责画卡片、监听那一个快捷键，并运行 `open -b dev.herdr.app` 和 Herdr 自带的命令行。
+  - 脚本负责画卡片、监听那一个快捷键、把 Herdr 切到前台，并运行 Herdr 自带的命令行。
   - 两项都关掉，或 Herdr 退出时，脚本会自己退出。
   - 不需要「辅助功能」权限。
 - 设置和脚本的文件放在 `~/.config/herdr-app/data/agents-pro/`。

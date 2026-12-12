@@ -3,8 +3,13 @@
 // Draws a card over every app when the mod drops one in <dir>/inbox, and listens for the system-wide
 // shortcut that brings Herdr forward on the top agent. Started only when the person turns on
 // notifications or that shortcut. Nothing to build or install. No network; it only reads and writes <dir> and runs Herdr's own CLI.
-// Updated: 2026-12-12 22:25
-// Version: 2.4
+// Updated: 2026-12-12 22:51
+// Version: 2.6
+// 2.6: Herdr comes forward with NSRunningApplication.activateWithOptions (`open -b` returned 0 but left
+//      the other app in front); a card file that doesn't parse yet is retried for 2s (the mod may still
+//      be writing it) before it's dropped as bad.
+// 2.5: clicks work: a click finds its card by window number (isEqual never matched), and the event
+//      type is compared as a number (it arrives as the string "2", so === 2 never held).
 // 2.4: only "top" is a system-wide shortcut; previous and next became Herdr's own in-app keys
 //      (keys.json), so they no longer take ⌃⌥↑/↓ away from other apps.
 // 2.3: a pressed shortcut is matched with Number(data1): data1 is a bridged NSInteger, and === against a
@@ -28,9 +33,12 @@
 // a view subclass never gets mouseDown, so clicks come from an app-level event monitor, which must
 // swallow them or the card takes focus; blocks that AppKit calls off the main thread (NSTask
 // terminationHandler, openApplication's completion) must not be JS functions, so tasks are polled and
-// Herdr is brought forward with `open -b`; a completion handler given as null or $() crashes osascript
+// Herdr is brought forward with NSRunningApplication's activateWithOptions (synchronous; `open -b` from
+// here doesn't take the front any more); a completion handler given as null or $() crashes osascript
 // when WebKit calls it, so evaluateJavaScript gets a real (empty) function; a Ref's pointer has no
-// number in JS, so its address is read from NSValue's description to match the event's data1.
+// number in JS, so its address is read from NSValue's description to match the event's data1; nor do
+// two wrappers of one window compare equal, so a click finds its card by windowNumber; and bridged
+// numbers (an event's type, a window's number) may arrive as strings, so compare them with Number().
 
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
@@ -40,7 +48,7 @@ ObjC.bindFunction('open', ['int', ['char *', 'int']]);
 ObjC.bindFunction('flock', ['int', ['int', 'int']]);
 ObjC.bindFunction('getpid', ['int', []]);
 
-const VERSION = "2.4";
+const VERSION = "2.6";
 const HERDR_BUNDLE = 'dev.herdr.app';
 const MAX_CARDS = 3, GAP = 8, MARGIN = 14, DURATION = 8;
 const SLIDE_IN = 0.28, SLIDE_OUT = 0.22, SHIFT = 0.2, CLOSE_ZONE = 44;
@@ -57,6 +65,11 @@ function readText(p) {
 }
 function writeText(p, text) { $(text).writeToFileAtomicallyEncodingError($(p), true, $.NSUTF8StringEncoding, null); }
 function remove(p) { fm.removeItemAtPathError($(p), null); }
+// Seconds since the file was last written (0 when unknown).
+function ageOf(p) {
+  const a = fm.attributesOfItemAtPathError($(p), null);
+  return a.isNil() ? 0 : -Number(a.objectForKey($.NSFileModificationDate).timeIntervalSinceNow);
+}
 function listDir(p) {
   const a = fm.contentsOfDirectoryAtPathError($(p), null);
   return a.isNil() ? [] : ObjC.deepUnwrap(a);
@@ -113,7 +126,7 @@ function loadConfig() {
 
 // MARK: Herdr
 
-// Brings Herdr to the front (`open -b`, so no completion block is needed), then runs
+// goToHerdr brings Herdr to the front (synchronously, so no completion block is needed), then runs
 // `Herdr do <command> <json>` (the app binary is its CLI).
 const running = [];
 function spawn(path, args, label, t0, why) {
@@ -128,7 +141,11 @@ function spawn(path, args, label, t0, why) {
 function goToHerdr(command, t0, why) {
   const url = $.NSWorkspace.sharedWorkspace.URLForApplicationWithBundleIdentifier($(HERDR_BUNDLE));
   if (url.isNil()) { log(`${why}: Herdr not found`); return; }
-  spawn('/usr/bin/open', ['-b', HERDR_BUNDLE], 'open', t0, why);
+  // Activated directly: `open -b` from this background process returned 0 but left the other app in
+  // front (macOS's cooperative activation); NSRunningApplication's activate works after a click or a hot key.
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier($(HERDR_BUNDLE));
+  if (apps.count > 0) apps.objectAtIndex(0).activateWithOptions($.NSApplicationActivateAllWindows);
+  else spawn('/usr/bin/open', ['-b', HERDR_BUNDLE], 'open', t0, why);
   if (command) spawn($.NSBundle.bundleWithURL(url).executablePath.js, ['do', ...command], command[0], t0, why);
 }
 // NSTask's terminationHandler runs off the main thread, so finished tasks are collected here.
@@ -261,7 +278,12 @@ function dismiss(card) {
   relayout();
 }
 
-const cardAt = ev => (ev.window.isNil() ? null : shown.find(c => ev.window.isEqual(c.panel)) ?? null);
+// Matched by window number: isEqual between the event's window and the panel never holds in JXA.
+const cardAt = ev => {
+  if (ev.window.isNil()) return null;
+  const n = Number(ev.window.windowNumber);
+  return shown.find(c => Number(c.panel.windowNumber) === n) ?? null;
+};
 
 // Hover: the cards' windows never become key, so WebKit gets no mouse moves; poll the pointer instead.
 function hoverTick() {
@@ -284,10 +306,13 @@ function drainInbox() {
   for (const n of names) {
     const path = `${inbox}/${n}`;
     const text = readText(path);
+    let d = null;
+    if (text !== null) try { d = JSON.parse(text); } catch (e) {}
+    // The mod writes cards in place, so one may be caught half written: give it a moment.
+    if (text !== null && d === null && ageOf(path) < 2) continue;
     remove(path);
     if (!cardsOn || text === null) continue;
-    let d;
-    try { d = JSON.parse(text); } catch (e) { log(`bad card: ${n}`); continue; }
+    if (d === null) { log(`bad card: ${n}`); continue; }
     log(`card ${d.state ?? '?'}: ${d.project ?? ''}`);
     show(d);
   }
@@ -379,7 +404,7 @@ function run(argv) {
   $.NSEvent.addLocalMonitorForEventsMatchingMaskHandler((1 << 1) | (1 << 2), guarded('click', ev => {
     const card = cardAt(ev);
     if (!card) return ev;
-    if (ev.type === 2) {
+    if (Number(ev.type) === 2) { // bridged enum values arrive as strings
       const t0 = Date.now();
       const close = ev.locationInWindow.x > card.size.w - CLOSE_ZONE;
       dismiss(card);
@@ -390,7 +415,7 @@ function run(argv) {
   // A shortcut arrives as a system-defined event, subtype 6 (kEventHotKeyPressedSubtype), with its
   // EventHotKeyRef in data1.
   $.NSEvent.addLocalMonitorForEventsMatchingMaskHandler(1 << 14, guarded('shortcut', ev => {
-    if (ev.subtype !== 6) return ev;
+    if (Number(ev.subtype) !== 6) return ev;
     const addr = Number(ev.data1); // a bridged NSInteger, not a JS number
     const name = Object.keys(hotkeys).find(n => hotkeys[n].addr === addr);
     if (name) goToHerdr(ACTIONS[name], Date.now(), `shortcut ${name}`);
