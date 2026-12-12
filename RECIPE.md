@@ -63,7 +63,7 @@ Top to bottom:
 - **`localStorage` belongs to the mod name.** Renaming the folder, or moving from another agents mod, starts every time at `<1m`.
 - **Copy, don't symlink**, the folder into `~/.config/herdr-app/mods/`. Hot reload is reported not to follow symlinks (not verified here).
 - **`herdr-app check`** renders the default layout, so it does not show this block. Check the real window after switching the layout.
-- Tested with Herdr app 0.1.20 on macOS.
+- Tested with Herdr app 0.1.20 and 0.1.21 on macOS.
 
 ## Done when
 

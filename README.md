@@ -53,7 +53,7 @@ Mods run as trusted code, so here is what this one does:
 
 ## Notes
 
-- Tested with Herdr app 0.1.20 on macOS.
+- Tested with Herdr app 0.1.20 and 0.1.21 on macOS.
 - Times start at `<1m` after you install it, because the last state-change times are stored per mod.
 - Brand colors live in `BRANDS` in `mods/agents-pro/agents.js`, keyed by agent app or program key.
 - `RECIPE.md` describes the mod in full, so an agent can rebuild it if a Herdr update breaks these files.
@@ -131,7 +131,7 @@ Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 
 ## 说明
 
-- 在 macOS 上的 Herdr App 0.1.20 测试过。
+- 在 macOS 上的 Herdr App 0.1.20 和 0.1.21 测试过。
 - 刚装好时，所有 agent 的时长都从 `<1m` 开始。原因是 Herdr 按 mod 分开保存数据，这个 mod 读不到原来列表记录的时间。
 - 品牌色写在 `mods/agents-pro/agents.js` 的 `BRANDS` 里，按 agent 的 app 或 program key 对应。
 - `RECIPE.md` 完整描述了这个 mod。如果 Herdr 升级后这些文件不能用了，agent 可以照着它重新做一个。
