@@ -1,0 +1,254 @@
+// agents-pro/alerts.js: notification cards over every app and a global shortcut, on macOS; and the two
+// in-app shortcuts for moving through the list, which live in Herdr's keys.json.
+// Both are off until the person turns them on in Settings. Turned on, they need the helper,
+// helper/helper.js, a script for macOS's own JavaScript for Automation: this module starts it with
+// /usr/bin/osascript in the background and talks to it through files in data/agents-pro/.
+// Nothing to build or install. No network.
+// Updated: 2026-12-12 22:25
+// Version: 1.7
+// 1.7: one global shortcut again (globalKey, ⌃⌥O); previous and next are in-app shortcuts: they are
+//      Herdr's own keys.json bindings for agent.prev and agent.next, which this module reads and
+//      rewrites (only those two lines; the old file is kept as data/agents-pro/keys.json.bak).
+// 1.6: three shortcuts (keys.top, keys.prev, keys.next; ⌃⌥O, ⌃⌥↑, ⌃⌥↓ by default) instead of one
+//      (hotkey, ⌃⌥J); a saved hotkey other than the old default becomes keys.top.
+// 1.5: the helper is helper/helper.js run by osascript (was helper/main.swift built with swiftc, which
+//      needed the Xcode Command Line Tools); a helper of another version, the old Swift one included,
+//      is stopped and replaced, and the old build is deleted.
+// 1.4: the Watcher starts the helper itself, on its first poll that knows the platform: at Herdr's
+//      start the list's init runs before window() can tell, so starting it from init did nothing.
+// 1.3: settings and the "seen" claims move from localStorage to files in data/agents-pro: Herdr gives
+//      each instance (the list, every opening of the dialog) its own localStorage, so the dialog
+//      always read "off" and the list never saw the cards setting.
+// 1.2: also restarts a running helper whose version differs from helper/main.swift's VERSION (Herdr
+//      doesn't re-run the list's init when the mod's files change, so an update could leave the old one).
+// 1.1: first version: settings, helper build/start/stop, status, and a watcher that turns an agent's
+//      change to "needs you" or "done" (unread) into a card.
+
+import { mkdir, readFile, unlink, writeFile } from "fs/promises";
+import { agents, appHome, exec, window } from "herdr";
+import { cleanTitle } from "./agents.js";
+
+// The global shortcut: from any app, bring Herdr forward on the agent at the top of the list.
+export const GLOBAL_DEFAULT = "ctrl-alt-o";
+const OLD_DEFAULT_HOTKEY = "ctrl-alt-j";
+// The in-app shortcuts, in the order Settings shows them, and the keys.json action each one binds.
+export const APP_SHORTCUTS = ["prev", "next"];
+export const APP_DEFAULTS = { prev: "ctrl-alt-up", next: "ctrl-alt-down" };
+const APP_ACTIONS = { prev: "agent.prev", next: "agent.next" };
+export const supported = () => window()?.platform === "macos";
+
+const DIR = () => `${appHome()}/data/agents-pro`;
+const SRC = () => `${appHome()}/mods/agents-pro/helper`;
+const HELPER = () => `${SRC()}/helper.js`;
+const KEYS_FILE = () => `${appHome()}/keys.json`;
+const q = s => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const run = (cmd, args, options) => exec(cmd, args, options).catch(e => ({ code: -1, stdout: "", stderr: String(e) }));
+
+// Settings live in data/agents-pro/settings.json, not localStorage: Herdr gives each instance of
+// this mod (the list, each opening of the dialog) a localStorage of its own.
+const str = v => (typeof v === "string" && v ? v : null);
+const legacy = v => (str(v) === OLD_DEFAULT_HOTKEY ? null : str(v));
+// globalKey was keys.top in 1.6 and hotkey before that (where ⌃⌥J, the old default, means "default").
+// appKeys are the keys.json bindings this mod made, so it knows which line to rewrite.
+const tidy = v => ({
+  cards: v?.cards === true,
+  hotkeyOn: v?.hotkeyOn === true,
+  globalKey: str(v?.globalKey) ?? str(v?.keys?.top) ?? legacy(v?.hotkey) ?? GLOBAL_DEFAULT,
+  appKeys: Object.fromEntries(APP_SHORTCUTS.map(n => [n, str(v?.appKeys?.[n]) ?? str(v?.keys?.[n]) ?? APP_DEFAULTS[n]])),
+});
+let current = tidy({});
+export const prefs = () => current;
+// Reads the saved settings into prefs(). Before settings.json existed, config.json held the same choices.
+export async function loadPrefs() {
+  try { current = tidy(JSON.parse(await readFile(`${DIR()}/settings.json`, "utf8"))); return current; } catch {}
+  try {
+    const c = JSON.parse(await readFile(`${DIR()}/config.json`, "utf8"));
+    current = tidy({ cards: c.cards, hotkeyOn: typeof c.hotkey === "string" || !!c.hotkeys, hotkey: c.hotkey, keys: c.hotkeys });
+  } catch { current = tidy({}); }
+  return current;
+}
+// Changes prefs() now; ensure() saves it to settings.json.
+export const setPref = (key, value) => { current = tidy({ ...current, [key]: value }); };
+const savePrefs = async () => {
+  await mkdir(DIR(), { recursive: true });
+  await writeFile(`${DIR()}/settings.json`, JSON.stringify(current));
+};
+
+// keys.json, as text (to keep a copy) and parsed.
+async function readKeys() {
+  const text = await readFile(KEYS_FILE(), "utf8");
+  return { text, json: JSON.parse(text) };
+}
+
+// What keys.json does with each in-app shortcut: { prev: { keys, bound }, next: ... }. bound is false
+// when the line this mod wrote is gone or now runs something else.
+export async function appKeyState() {
+  let global = {};
+  try { global = (await readKeys()).json.global ?? {}; } catch {}
+  return Object.fromEntries(APP_SHORTCUTS.map(n => {
+    const keys = current.appKeys[n];
+    return [n, { keys, bound: global[keys] === APP_ACTIONS[n] }];
+  }));
+}
+
+// Binds an in-app shortcut in keys.json: the line this mod wrote before (if it still runs that action)
+// becomes the new chord in the same place; every other line stays as it is. A chord Herdr already uses
+// for something else is refused, not replaced. Resolves to { ok: true } or { ok: false, why }.
+export async function setAppKey(name, keys) {
+  const action = APP_ACTIONS[name];
+  let text, json;
+  try { ({ text, json } = await readKeys()); } catch (e) { return { ok: false, why: `couldn't read keys.json (${e})` }; }
+  for (const [section, map] of Object.entries(json)) {
+    const used = map?.[keys];
+    if (used === undefined || (section === "global" && used === action)) continue;
+    const what = typeof used === "string" ? used : used?.command ?? "something";
+    return { ok: false, why: `Herdr already uses it for ${what}${section === "global" ? "" : ` (${section})`}` };
+  }
+  const old = current.appKeys[name];
+  const global = {};
+  let placed = false;
+  for (const [k, v] of Object.entries(json.global ?? {})) {
+    if ((k === old && v === action) || k === keys) {
+      if (!placed) global[keys] = action;
+      placed = true;
+      continue;
+    }
+    global[k] = v;
+  }
+  if (!placed) global[keys] = action;
+  json.global = global;
+  try {
+    await mkdir(DIR(), { recursive: true });
+    await writeFile(`${DIR()}/keys.json.bak`, text);
+    await writeFile(KEYS_FILE(), JSON.stringify(json, null, 2) + (text.endsWith("\n") ? "\n" : ""));
+  } catch (e) { return { ok: false, why: `couldn't write keys.json (${e})` }; }
+  current = tidy({ ...current, appKeys: { ...current.appKeys, [name]: keys } });
+  await savePrefs();
+  return { ok: true };
+}
+
+// The helper's own report, or null when it isn't running.
+export async function status() {
+  try {
+    const s = JSON.parse(await readFile(`${DIR()}/status.json`, "utf8"));
+    return (await run("/bin/kill", ["-0", String(s.pid)])).code === 0 ? s : null;
+  } catch { return null; }
+}
+
+async function sourceVersion() {
+  try { return /const VERSION = "([^"]+)"/.exec(await readFile(HELPER(), "utf8"))?.[1] ?? null; } catch { return null; }
+}
+
+async function stop(pid) {
+  await run("/bin/kill", [String(pid)]);
+  for (let i = 0; i < 20 && (await run("/bin/kill", ["-0", String(pid)])).code === 0; i++) {
+    await run("/bin/sleep", ["0.1"]);
+  }
+}
+
+// Makes the helper match the settings: writes config.json (a running helper follows it, and exits
+// when both features are off), stops a helper of another version, and starts it.
+// Resolves to { ok, state: "off" | "on" } or { ok: false, reason: "macos" | "error", detail }.
+async function apply() {
+  if (!supported()) return { ok: false, reason: "macos" };
+  const p = prefs();
+  const config = JSON.stringify({ cards: p.cards, hotkeys: p.hotkeyOn ? { top: p.globalKey } : null });
+  await mkdir(`${DIR()}/inbox`, { recursive: true });
+  await savePrefs();
+  let old = null;
+  try { old = await readFile(`${DIR()}/config.json`, "utf8"); } catch {}
+  if (old !== config) await writeFile(`${DIR()}/config.json`, config);
+  if (!p.cards && !p.hotkeyOn) return { ok: true, state: "off" };
+
+  // The Swift helper of 1.4 and before left its build here; the script needs none.
+  for (const old of ["agents-pro-helper", "agents-pro-helper.new"]) await unlink(`${DIR()}/${old}`).catch(() => {});
+  // A helper of another version (an older script, or the Swift one) is stopped, so the start below runs this one.
+  const running = await status();
+  if (running && running.version !== await sourceVersion()) await stop(running.pid);
+  // A second copy exits at once (one helper per folder), so starting it again is harmless.
+  await run("/bin/sh", ["-c", `/usr/bin/osascript -l JavaScript ${q(HELPER())} --dir ${q(DIR())} --template ${q(`${SRC()}/card.html`)} >/dev/null 2>&1 &`]);
+  return { ok: true, state: "on" };
+}
+
+let queue = Promise.resolve();
+export function ensure() {
+  const next = queue.then(apply).catch(e => ({ ok: false, reason: "error", detail: String(e) }));
+  queue = next;
+  return next;
+}
+
+export async function sendCard(card) {
+  await mkdir(`${DIR()}/inbox`, { recursive: true });
+  await writeFile(`${DIR()}/inbox/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`, JSON.stringify(card));
+  if (!(await status())) await ensure();
+}
+
+export function cardFor(a) {
+  const name = a.program?.name || a.app || "Agent";
+  const live = cleanTitle(a.title);
+  const telling = live && live !== name && live.toLowerCase() !== a.program?.key && !/^[~/]/.test(live) && !live.includes("@");
+  const tab = a.tab_name && !/^\d+$/.test(a.tab_name) ? a.tab_name : null;
+  const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+  const icon = a.program?.icon;
+  return {
+    state: a.status === "blocked" ? "wait" : "done",
+    project: a.space_name || name,
+    meta: machine ? `${name} · ${machine}` : name,
+    summary: telling ? live : tab ?? `Tab ${a.tab_name ?? ""}`.trim(),
+    icon: icon ? (icon.startsWith("/") ? icon : `${appHome()}/${icon}`) : null,
+    action: { name: "agent.focus", args: { terminal: a.address } },
+  };
+}
+
+// Address -> the last status a copy of this mod acted on, in data/agents-pro/seen.json. Several
+// copies (layouts, windows) watch the same agents; the first to see a change claims it, so one change makes one card.
+async function claimed() {
+  try {
+    const v = JSON.parse(await readFile(`${DIR()}/seen.json`, "utf8"));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+
+// Polled once a second by each shown Agents list. The first poll starts the helper when a feature is
+// on, and only learns the current states, so opening Herdr never replays old ones.
+export class Watcher {
+  constructor() { this.last = null; this.started = false; }
+
+  async poll() {
+    if (this.busy || !supported()) return;
+    this.busy = true;
+    try {
+      if (!this.started) {
+        this.started = true;
+        const p = await loadPrefs();
+        if (p.cards || p.hotkeyOn) ensure();
+      }
+      await this.check();
+    } finally { this.busy = false; }
+  }
+
+  async check() {
+    const list = agents();
+    const last = this.last;
+    this.last = new Map(list.map(a => [a.address, a.status]));
+    // Re-read each time: the dialog that changes the settings is another instance.
+    if (!last || !(await loadPrefs()).cards) return;
+    const changed = list.filter(a => last.get(a.address) !== undefined && last.get(a.address) !== a.status);
+    if (!changed.length) return;
+    const seen = await claimed();
+    const w = window();
+    let dirty = false;
+    for (const a of changed) {
+      if (seen[a.address] === a.status) continue;
+      seen[a.address] = a.status;
+      dirty = true;
+      // "done" is Herdr's unread state: it already means "finished while you weren't looking".
+      // "blocked" is skipped only when you are looking at that very agent.
+      const looking = w?.active && w?.visible && a.focused;
+      if (a.status === "done" || (a.status === "blocked" && !looking)) sendCard(cardFor(a));
+    }
+    if (!dirty) return;
+    for (const address of Object.keys(seen)) if (!this.last.has(address)) delete seen[address];
+    await writeFile(`${DIR()}/seen.json`, JSON.stringify(seen));
+  }
+}

@@ -2,8 +2,9 @@
 // Order: waiting (blocked) > unread done > running (working) > read done (idle); same state: latest change first.
 // Unread = Herdr's own "done" (finished while you were not looking); Herdr turns it into "idle" once you look.
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-08 18:35
-// Version: 1.4
+// Updated: 2026-12-12 20:05
+// Version: 2.1
+// 2.1: exports cleanTitle for the notification cards (alerts.js).
 // 1.4: removed sheet-side's status sections and "idle.open" (never reached: grouped mode groups by space);
 //      helper rows always use the 70% status mark, in both sort modes.
 // 1.3: license notice in the header; comments in English.
@@ -36,7 +37,8 @@ const brandOf = a => BRANDS[a.app] ?? BRANDS[a.program?.key] ?? null;
 const urgency = status => rank[status] ?? 0;
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
 
-// Keep the same title rules as the shipped Agents list.
+// Keep the same title rules as the shipped Agents list. Notification cards use them too.
+export const cleanTitle = s => clean(s);
 const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
 
 function labelsFor(list) {

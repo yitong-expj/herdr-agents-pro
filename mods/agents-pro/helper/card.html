@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- card.html: how an Agents Pro notification card looks: a compact capsule (360×54), the agent's icon in a
+     ring that counts down, project and program on top, a one-line summary, the state on the right.
+     The helper re-reads it for every card, so a change shows on the next card.
+     Updated: 2026-12-12 21:33
+     Version: 1.2
+     1.2: the capsule look of the person's earlier Hammerspoon banner (herdr_toast.lua 1.8): ring countdown,
+          WAITING / DONE with a dot, × on hover, brand tint from the icon's own fill.
+     1.1: first version, in the list's status colors.
+     Placeholders: {{state}} wait|done, {{label}} WAITING|DONE, {{brand}} "r,g,b", {{icon}} inline svg,
+     {{project}} {{meta}} {{summary}} {{duration}} (seconds).
+     The helper owns the mouse: the right 44px close, anywhere else runs the card's action. It calls
+     window.__hover(true|false); the page posts "expire" to webkit.messageHandlers.pm when the ring runs out. -->
+<html><head><meta charset="utf-8">
+<meta name="pm-size" content="360x54">
+<style>
+html,body{margin:0;padding:0;background:transparent;overflow:hidden;-webkit-user-select:none;cursor:default;
+  font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+.t{position:relative;box-sizing:border-box;width:360px;height:54px;border-radius:27px;background:#1d1a17;
+  box-shadow:inset 0 0 0 1px rgba(var(--cr),.45);display:flex;align-items:center;gap:11px;padding:0 16px 0 9px;overflow:hidden}
+.t.hov{background:#221e1a}
+.av{position:relative;flex:none;width:36px;height:36px}
+.tile{position:absolute;inset:0;border-radius:50%;display:grid;place-items:center;color:rgb(var(--b));background:rgba(var(--b),.16);box-shadow:inset 0 0 0 1px rgba(var(--b),.5)}
+.tile svg{width:19px;height:19px;display:block}
+.tile b{font-weight:700;font-size:15px;color:rgb(var(--b))}
+.ring{position:absolute;left:-3px;top:-3px;width:42px;height:42px;transform:rotate(-90deg);overflow:visible}
+.ring circle{fill:none;stroke-width:1.6;stroke:var(--c);stroke-linecap:round;stroke-dasharray:125.66;stroke-dashoffset:0;opacity:.9}
+.body{flex:1;min-width:0}
+.pj{font-weight:650;font-size:13px;color:#F1E6D2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pj span{font:500 10.5px/1 "SF Mono",Menlo,monospace;color:#8C7C62;margin-left:6px}
+.su{margin-top:3px;font-size:12px;color:rgba(236,224,203,.85);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side{position:relative;flex:none;height:20px;display:flex;align-items:center;justify-content:flex-end}
+.st{display:flex;align-items:center;gap:6px;font:700 9.5px/1 "SF Mono",Menlo,monospace;letter-spacing:1.6px;color:var(--c);transition:opacity .12s}
+.st i{width:7px;height:7px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c)}
+.x{position:absolute;right:-4px;top:-1px;width:22px;height:22px;border-radius:50%;opacity:0;transition:opacity .12s;
+  box-shadow:inset 0 0 0 1.3px rgba(var(--cr),.7)}
+.x::before,.x::after{content:'';position:absolute;left:10.3px;top:6px;width:1.4px;height:10px;background:var(--c);transform:rotate(45deg)}
+.x::after{transform:rotate(-45deg)}
+.t.hov .st{opacity:0}
+.t.hov .x{opacity:1}
+.done{--c:#6BB387;--cr:107,179,135}
+.wait{--c:#FF4D5C;--cr:255,77,92}
+</style></head><body>
+<div class="t {{state}}" style="--b:{{brand}}">
+  <div class="av"><div class="tile">{{icon}}</div>
+    <svg class="ring" viewBox="0 0 42 42"><circle cx="21" cy="21" r="20"/></svg></div>
+  <div class="body"><div class="pj">{{project}}<span>{{meta}}</span></div><div class="su">{{summary}}</div></div>
+  <div class="side"><span class="st"><i></i>{{label}}</span><span class="x"></span></div>
+</div>
+<script>
+(function(){
+  var total={{duration}}*1000,left=total,last=Date.now(),held=false,done=false,C=125.66;
+  var prg=document.querySelector('.ring circle'),card=document.querySelector('.t'),tile=document.querySelector('.tile');
+  if(!tile.querySelector('svg')) tile.innerHTML='<b>'+(document.querySelector('.pj span').textContent||'?').charAt(0)+'</b>';
+  function tick(){
+    var now=Date.now(); if(!held) left-=now-last; last=now;
+    if(left<=0){ if(!done){done=true; window.webkit.messageHandlers.pm.postMessage('expire');} return; }
+    prg.style.strokeDashoffset=(C*(1-left/total)).toFixed(2);
+    requestAnimationFrame(tick);
+  }
+  window.__hover=function(on){ held=on; if(!on) last=Date.now(); card.classList.toggle('hov',on); };
+  requestAnimationFrame(tick);
+})();
+</script>
+</body></html>

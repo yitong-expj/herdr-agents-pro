@@ -1,0 +1,242 @@
+// agents-pro/settings.js: the Settings dialog behind the gear in the Agents header.
+// Turns notification cards and the global shortcut on or off, and records the shortcuts: the global one
+// (any app) and the two in-app ones (Herdr in front), each group marked with where it works.
+// Updated: 2026-12-12 22:39
+// Version: 1.7
+// 1.7: the in-app rows say what they do in the list: "Move up" and "Move down" (were Previous, Next);
+//      the group's text names the Agents list.
+// 1.6: two groups, each with a scope tag: "Global shortcut" (ANY APP: Top agent, behind the switch) and
+//      "Shortcuts in Herdr" (IN HERDR: Previous and Next, saved to Herdr's keys.json, no switch); a
+//      chord Herdr already uses, or the other group's, is refused; a keys.json line gone missing shows.
+// 1.5: three shortcuts, one row each (Top agent, Previous, Next; ⌃⌥O, ⌃⌥↑, ⌃⌥↓ by default) with its own
+//      Reset link and its own warning when macOS refuses it; a shortcut already used by another row is
+//      refused; no status line when all is well, only a red line when something went wrong.
+// 1.4: the status line says what works ("Cards will show. ⌃⌥J works from any app.") after a colored
+//      dot, instead of "Helper running." in link blue; no more compiler messages: the helper is a
+//      script that macOS runs as it is.
+// 1.3: the shortcut is a recorder field (a "Shortcut" label, key caps, "Click to change", a dashed
+//      accent border while recording) instead of a plain button; "Herdr's alert settings" is a link
+//      on the right, since it leaves this dialog, and Reset is a link too.
+// 1.2: loads the saved settings from settings.json before showing the switches (they always read "off"
+//      from this dialog's own, empty localStorage); setPref takes the prefs() field names.
+// 1.1: first version.
+
+import { div, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { agents, closeOverlay, props, run } from "herdr";
+import {
+  APP_DEFAULTS, APP_SHORTCUTS, GLOBAL_DEFAULT, appKeyState, cardFor, ensure, loadPrefs, prefs, sendCard, setAppKey, setPref,
+  status, supported,
+} from "./alerts.js";
+
+const GLYPH = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
+const NAMES = { space: "Space", enter: "↩", tab: "⇥", escape: "⎋", backspace: "⌫", left: "←", right: "→", up: "↑", down: "↓" };
+const MODIFIER_KEYS = new Set(["shift", "control", "ctrl", "alt", "option", "cmd", "platform", "super", "function", "fn"]);
+
+// "ctrl-alt-j" -> ["⌃", "⌥", "J"]
+export function keyParts(s) {
+  const parts = s.split("-");
+  let key = parts.pop();
+  if (key === "" && parts.at(-1) === "") { parts.pop(); key = "-"; }
+  const mods = ["ctrl", "alt", "shift", "cmd"].filter(m => parts.includes(m)).map(m => GLYPH[m]);
+  return [...mods, NAMES[key] ?? key.toUpperCase()];
+}
+// "ctrl-alt-j" -> "⌃⌥J"
+export const formatKeys = s => keyParts(s).join("");
+
+const glyph = (name, size, color) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none().text_color(color);
+
+const LABELS = { top: "Top agent", prev: "Move up", next: "Move down" };
+
+export class Settings {
+  constructor(cx) {
+    this.focus = cx.focus_handle();
+    this.recording = null; // the shortcut being recorded: "top", "prev" or "next"
+    this.hint = null;      // why the last chord pressed while recording was refused
+    this.busy = false;
+    this.result = null;
+    this.helper = null;
+    this.appKeys = null;   // appKeyState(): what keys.json does with Previous and Next
+    this.ready = false;
+    cx.spawn(async cx => { await loadPrefs(); this.appKeys = await appKeyState(); this.ready = true; cx.notify(); });
+    this.refresh(cx);
+  }
+
+  refresh(cx) {
+    cx.spawn(async cx => { this.helper = await status(); cx.notify(); });
+  }
+
+  // Writes the change, then starts/stops the helper to match; the helper reports back in a moment.
+  apply(cx) {
+    this.busy = true;
+    cx.notify();
+    cx.spawn(async cx => {
+      this.result = await ensure();
+      this.busy = false;
+      cx.notify();
+      cx.timer.after(700, cx => this.refresh(cx));
+    });
+  }
+
+  // Rewrites the keys.json line of an in-app shortcut; a refusal keeps recording, with the reason shown.
+  saveAppKey(name, keys, cx) {
+    cx.spawn(async cx => {
+      const r = await setAppKey(name, keys);
+      if (r.ok) { this.recording = null; this.hint = null; }
+      else this.hint = `${formatKeys(keys)}: ${r.why}. Press another.`;
+      this.appKeys = await appKeyState();
+      cx.notify();
+    });
+  }
+
+  key(e, cx) {
+    const name = this.recording;
+    if (!name) return;
+    cx.stop_propagation();
+    const key = (e.key ?? "").toLowerCase();
+    if (key === "escape") { this.recording = null; this.hint = null; cx.notify(); return; }
+    if (MODIFIER_KEYS.has(key)) return;
+    const m = e.modifiers ?? {};
+    if (!m.control && !m.alt && !m.platform) { this.hint = "Use ⌃, ⌥ or ⌘ with the key, so it doesn't take a plain letter."; cx.notify(); return; }
+    const keys = [m.control && "ctrl", m.alt && "alt", m.shift && "shift", m.platform && "cmd", key].filter(Boolean).join("-");
+    const p = prefs();
+    // The global shortcut is taken from every app, Herdr included, so it can't share a chord with an in-app one.
+    const taken = name === "top" ? APP_SHORTCUTS.find(n => p.appKeys[n] === keys)
+      : keys === p.globalKey ? "top" : APP_SHORTCUTS.find(n => n !== name && p.appKeys[n] === keys);
+    if (taken) { this.hint = `${formatKeys(keys)} is already "${LABELS[taken]}". Press another.`; cx.notify(); return; }
+    if (name !== "top") { this.saveAppKey(name, keys, cx); return; }
+    this.recording = null;
+    this.hint = null;
+    setPref("globalKey", keys);
+    setPref("hotkeyOn", true);
+    this.apply(cx);
+  }
+
+  toggle(t, id, on, flip) {
+    return h_flex().id(id).w(34).h(20).p(2).flex_none().rounded_full().cursor_pointer()
+      .bg(on ? t.accent : t.input).when(on, el => el.justify_end())
+      .when(!this.ready, el => el.opacity(0.45))
+      .on_click((_e, cx) => { if (!this.ready) return; flip(); this.apply(cx); })
+      .child(div().size(16).rounded_full().bg("#FFFFFF"));
+  }
+
+  button(t, id, label, onClick, enabled = true) {
+    return div().id(id).px(10).py(4).rounded(6).flex_none().text_size(12).border(1).border_color(t.border)
+      .when(enabled, el => el.cursor_pointer().hover(s => s.bg(t.hover)).on_click(onClick))
+      .when(!enabled, el => el.opacity(0.45))
+      .child(label);
+  }
+
+  // A quiet text link, for actions that leave this dialog or are secondary.
+  link(t, id, label, onClick, trailing) {
+    return h_flex().id(id).gap(3).items_center().flex_none().text_size(12).text_color(t.dim).cursor_pointer()
+      .hover(s => s.text_color(t.foreground).underline())
+      .on_click(onClick)
+      .child(label)
+      .when(Boolean(trailing), el => el.child(glyph(trailing, 12, t.dim)));
+  }
+
+  // Where a group of shortcuts works, as a small tag after its title.
+  scope(t, label) {
+    return div().px(5).h(16).flex().items_center().rounded(4).border(1).border_color(t.border)
+      .text_size(9.5).font_medium().text_color(t.dim).child(label);
+  }
+
+  // Click to record; shows the shortcut as key caps.
+  recorder(t, name, keys) {
+    const cap = k => div().min_w(22).h(22).px(6).flex().items_center().justify_center().rounded(5)
+      .bg(t.surface).border(1).border_color(t.border).text_size(12).font_medium().child(k);
+    const field = h_flex().id(`agents-pro-shortcut-${name}`).h(32).pl(5).pr(10).gap(8).rounded(7).items_center().cursor_pointer()
+      .bg(t.background).border(1)
+      .on_click((_e, cx) => { if (!this.ready) return; this.recording = name; this.hint = null; this.focus.focus(); cx.notify(); });
+    if (this.recording === name) {
+      return field.border_dashed().border_color(t.accent).pl(10)
+        .child(div().text_size(12).text_color(t.accent).child("Press the new shortcut…"))
+        .child(div().text_size(11).text_color(t.dim).child("Esc to cancel"));
+    }
+    return field.border_color(t.border).hover(s => s.border_color(t.accent))
+      .child(h_flex().gap(3).children(keyParts(keys).map(cap)))
+      .child(h_flex().gap(4).items_center().text_size(11.5).text_color(t.dim)
+        .child(glyph("square-pen", 12, t.dim)).child("Click to change"));
+  }
+
+  // One shortcut: its name, the recorder, a Reset link when it isn't the default, and what's wrong.
+  shortcutRow(t, name, keys, fallback, problem, reset) {
+    const hint = this.recording === name ? this.hint : null;
+    return v_flex().gap(4)
+      .child(h_flex().gap(10).items_center()
+        .child(div().text_size(12).text_color(t.dim).w(64).flex_none().child(LABELS[name]))
+        .child(this.recorder(t, name, keys))
+        .when(keys !== fallback && this.recording !== name, el => el.child(this.link(t, `agents-pro-shortcut-${name}-reset`, "Reset", reset))))
+      .when(Boolean(hint || problem), el => el.child(div().pl(74).text_size(11.5).text_color(t.blocked ?? t.dim).child(hint || problem)));
+  }
+
+  topRow(t, p) {
+    const mine = this.helper?.hotkeys?.top;
+    const state = p.hotkeyOn && mine?.keys === p.globalKey ? mine.state : null;
+    const problem = state === "taken" ? "Taken by another app. Pick another."
+      : state === "unsupported" ? "Can't be a global shortcut. Pick another." : null;
+    return this.shortcutRow(t, "top", p.globalKey, GLOBAL_DEFAULT, problem,
+      (_e, cx) => { setPref("globalKey", GLOBAL_DEFAULT); this.apply(cx); });
+  }
+
+  appRow(t, p, name) {
+    const state = this.appKeys?.[name];
+    const problem = state && !state.bound ? "Not in keys.json any more. Click to set it again." : null;
+    return this.shortcutRow(t, name, p.appKeys[name], APP_DEFAULTS[name], problem,
+      (_e, cx) => this.saveAppKey(name, APP_DEFAULTS[name], cx));
+  }
+
+  section(t, title, tag, about, control, extra) {
+    return v_flex().gap(8).p(12).rounded(10).bg(t.surface)
+      .child(h_flex().items_center().justify_between().gap(12)
+        .child(v_flex().gap(3).flex_1().min_w(0)
+          .child(h_flex().gap(6).items_center().child(div().font_medium().child(title)).when(Boolean(tag), el => el.child(tag)))
+          .child(div().text_size(12).line_height("17px").text_color(t.dim).child(about)))
+        .when(Boolean(control), el => el.child(control)))
+      .when(Boolean(extra), el => el.child(extra));
+  }
+
+  // What went wrong, in the person's terms; null when all is well.
+  problem() {
+    if (!supported()) return "Notification cards and the global shortcut work on macOS only, for now.";
+    const r = this.result;
+    if (r?.reason === "error") return `Couldn't start the background script. ${r.detail ?? ""}`.trim();
+    return null;
+  }
+
+  render(t) {
+    const p = prefs();
+    const mac = supported();
+    const problem = this.problem();
+    const test = () => {
+      const a = agents().find(x => x.status === "blocked") ?? agents()[0];
+      sendCard(a ? { ...cardFor(a), state: "wait", summary: "Test card: click to jump to this agent" }
+        : { state: "done", project: "Agents Pro", meta: "Test", summary: "No agent open: this card only closes", icon: null, action: null });
+    };
+    return v_flex().id("agents-pro-settings").size_full().p(16).gap(12).text_size(13)
+      .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
+      .child(h_flex().items_center().justify_between()
+        .child(div().text_size(15).font_medium().child("Agents Pro"))
+        .child(div().id("agents-pro-settings-close").px(6).rounded(6).text_color(t.dim).cursor_pointer()
+          .hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click(() => closeOverlay(props().overlay)).child("✕")))
+      .child(this.section(t, "Notifications", null,
+        "A card over every app when an agent needs you, or finishes while you're away. Click it to jump to that agent.",
+        this.toggle(t, "agents-pro-cards", p.cards, () => setPref("cards", !p.cards)),
+        mac && h_flex().gap(8).items_center().justify_between()
+          .child(this.button(t, "agents-pro-test", "Send a test card", test, p.cards && !!this.helper))
+          .child(this.link(t, "agents-pro-herdr-alerts", "Herdr's alert settings", () => run("app.settings", { section: "alerts" }), "chevron-right"))))
+      .child(this.section(t, "Global shortcut", this.scope(t, "ANY APP"),
+        "From any app, bring Herdr forward on the agent at the top of the list.",
+        this.toggle(t, "agents-pro-hotkey", p.hotkeyOn, () => setPref("hotkeyOn", !p.hotkeyOn)),
+        mac && this.topRow(t, p)))
+      .child(this.section(t, "Shortcuts in Herdr", this.scope(t, "IN HERDR"),
+        "While Herdr is in front, select the agent above or below the current one in the Agents list. Saved in Herdr's keys.json.",
+        null,
+        v_flex().gap(6).children(APP_SHORTCUTS.map(name => this.appRow(t, p, name)))))
+      .when(Boolean(problem), el => el.child(div().text_size(12).line_height("17px").text_color(t.blocked ?? "#E63946").child(problem)))
+      .child(div().text_size(11.5).line_height("16px").text_color(t.dim)
+        .child("Notifications or the global shortcut run a small script from this mod (helper/helper.js) in the background with macOS's own osascript. Nothing to install; it never goes online. Changing a Herdr shortcut rewrites only its own line in keys.json."));
+  }
+}

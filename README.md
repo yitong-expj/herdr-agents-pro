@@ -20,6 +20,10 @@ Claude Code in the recording is real. The other agents are sample terminals that
 - **Readable rows**: a status mark (breathing ring when waiting, turning pixel ring when running, check when done), the agent's icon on a brand-colored tile, the space name, a badge with the machine name for remote agents, the session title, and the time in the current state.
 - **Every agent Herdr knows**: icons come from Herdr's own program table, so new agents get their icon without an update. 16 agents have a brand color; black-and-white brands and unknown agents use a neutral tile.
 - Keeps the shipped list's features: pins, sub-agent (helper) trees, "Grouped by space" sort, and the narrow icon rail.
+- **Settings** (the gear next to the sort button), macOS, all optional:
+  - **Notifications**: a small card over every app when an agent needs you, or finishes while you're away. Click it to jump to that agent. Off by default.
+  - **Global shortcut** (any app): ⌃⌥O brings Herdr forward on the agent at the top of the list. Off by default.
+  - **Shortcuts in Herdr**: ⌃⌥↑ / ⌃⌥↓ select the agent above or below the current one. Changing them here updates Herdr's own `keys.json`, so its menus show them too.
 
 ## Install
 
@@ -47,13 +51,17 @@ To undo, set the block back to `{ "mod": "sheet-side", "props": { "part": "agent
 
 Mods run as trusted code, so here is what this one does:
 
-- It runs no programs with `exec` and makes no network requests.
+- It makes no network requests.
 - To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses.
-- It reads only Herdr's state and Herdr's own icon files. It writes only its own `localStorage` (state-change times, folded helpers, pending pins).
+- The list alone runs no programs and writes only its own `localStorage` (state-change times, folded helpers, pending pins).
+- Notifications and the global shortcut are off until you turn them on. On macOS, turning either on runs `helper/helper.js`, a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). The mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, and runs `open -b dev.herdr.app` and Herdr's own CLI. It exits when both are off or Herdr quits. It needs no Accessibility permission.
+- It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`.
+- Changing a "Shortcuts in Herdr" key rewrites only that key's line in `~/.config/herdr-app/keys.json`; it saves the old file as `data/agents-pro/keys.json.bak` first, and refuses a key you already use.
 
 ## Notes
 
-- Tested with Herdr app 0.1.20 and 0.1.21 on macOS.
+- Tested with Herdr app 0.1.20 and 0.1.21 on macOS. Notifications and shortcuts: Herdr app 0.1.21, macOS 26. On other systems the list works and Settings says those are macOS only.
+- A shortcut another tool (Hammerspoon, Raycast…) also binds may run both; macOS only reports it when it refuses the key.
 - Times start at `<1m` after you install it, because the last state-change times are stored per mod.
 - Brand colors live in `BRANDS` in `mods/agents-pro/agents.js`, keyed by agent app or program key.
 - `RECIPE.md` describes the mod in full, so an agent can rebuild it if a Herdr update breaks these files.
@@ -96,6 +104,10 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
   - 停留在当前状态的时长。
 - **Herdr 认得的 agent 都支持**：图标直接取自 Herdr 自带的程序表。Herdr 以后新增 agent，图标会自动出现，不用更新这个 mod。有 16 种 agent 配了品牌色。标志只有黑白的品牌，以及 Herdr 新增的 agent，用中性底块。
 - **保留 Herdr 自带列表的功能**：置顶、子 agent 树、「按空间分组」排序和窄栏图标模式都还在。
+- **设置**：点排序按钮旁边的齿轮打开。只支持 macOS，每一项都可以不开。
+  - **通知**：agent 等你处理，或在你离开时完成，会在所有 App 上方弹出一张小卡片。点卡片就跳到那个 agent。默认关闭。
+  - **全局快捷键**（任何 App 里都能用）：⌃⌥O 把 Herdr 切到前台，并选中列表最上面的 agent。默认关闭。
+  - **Herdr 内快捷键**：⌃⌥↑ / ⌃⌥↓ 选中当前 agent 的上一个或下一个。在这里改键，改的是 Herdr 自己的 `keys.json`，所以 Herdr 的菜单也会显示新键。
 
 ## 安装
 
@@ -125,13 +137,21 @@ and use it for the agents block of my sidebar layout
 
 Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 
-- 不用 `exec` 运行任何程序，也不联网。
+- 不联网。
 - 置顶 agent 时，它调用 `hc label <terminal> herdr.pinned=1`。Herdr 自带的置顶功能用的也是这个标签。
-- 它只读取 Herdr 的状态和 Herdr 自带的图标文件。它只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择，以及还没生效的置顶。
+- 只用列表本身时，它不运行任何程序，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择，以及还没生效的置顶。
+- 通知和全局快捷键默认关闭。在 macOS 上打开任意一项后，它会用系统自带的 `osascript` 在后台运行本文件夹里的脚本 `helper/helper.js`。不用下载，也不用编译。
+  - mod 只在启动和停止这个脚本时用 `exec`，用到 `/bin/sh`、`/bin/kill`、`/bin/sleep`。
+  - 脚本负责画卡片、监听那一个快捷键，并运行 `open -b dev.herdr.app` 和 Herdr 自带的命令行。
+  - 两项都关掉，或 Herdr 退出时，脚本会自己退出。
+  - 不需要「辅助功能」权限。
+- 设置和脚本的文件放在 `~/.config/herdr-app/data/agents-pro/`。
+- 修改「Herdr 内快捷键」时，只改写 `~/.config/herdr-app/keys.json` 里对应的那一行。改写前，原文件先另存为 `data/agents-pro/keys.json.bak`。你已经在用的键，它不会占用。
 
 ## 说明
 
-- 在 macOS 上的 Herdr App 0.1.20 和 0.1.21 测试过。
+- 在 macOS 上的 Herdr App 0.1.20 和 0.1.21 测试过。通知和快捷键在 Herdr App 0.1.21、macOS 26 上测试过。在其他系统上，列表照常可用，设置里会提示这两项只支持 macOS。
+- 如果别的工具（Hammerspoon、Raycast 等）也绑了同一个快捷键，按一次可能两边都会执行。只有 macOS 拒绝注册这个键时，设置里才会提示。
 - 刚装好时，所有 agent 的时长都从 `<1m` 开始。原因是 Herdr 按 mod 分开保存数据，这个 mod 读不到原来列表记录的时间。
 - 品牌色写在 `mods/agents-pro/agents.js` 的 `BRANDS` 里，按 agent 的 app 或 program key 对应。
 - `RECIPE.md` 完整描述了这个 mod。如果 Herdr 升级后这些文件不能用了，agent 可以照着它重新做一个。

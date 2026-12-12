@@ -1,22 +1,37 @@
 // agents-pro/main.js: the Agents list block (Agents part of Herdr's sheet-side, on its own)
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-08 13:20
-// Version: 1.2
+// Updated: 2026-12-12 22:26
+// Version: 2.6
+// 2.6: Settings dialog 590 tall (was 500), for the separate "Shortcuts in Herdr" group.
+// 2.5: Settings dialog 500 tall (was 440), for three shortcut rows.
+// 2.4: the watcher runs whatever window() says at init (it isn't known yet at Herdr's start); the
+//      watcher checks the platform and starts the helper on its first poll.
+// 2.3: reads the saved settings (settings.json) before deciding to start the helper.
+// 2.2: Settings dialog 440 tall (was 470: empty space at the bottom).
+// 2.1: a gear in the header opens Settings (notification cards and a global shortcut, macOS); the same
+//      mod draws that dialog when opened with props { settings: true }. Each shown list polls the
+//      agents once a second for cards, and starts the helper when either feature is on.
 // 1.2: license notice in the header.
 // 1.1: split out of a sheet-side 0.1.20 clone; only the "agents" part is kept (spaces, top bar,
 //      footer and menus stay with sheet-side). Layout use: { "mod": "agents-pro" } in the agents block.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, layout, openOverlay, theme } from "herdr";
+import { agents, checking, layout, openOverlay, props, theme } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
+import { Watcher } from "./alerts.js";
+import { Settings } from "./settings.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, toggleSidebar } from "./sidebar.js";
 
 const icon = (name, size) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
 
 export default class AgentsPro extends View {
   init(_props, cx) {
+    if (props()?.settings) { this.settings = new Settings(cx); return; }
     this.agents = new AgentList(cx, !checking());
+    if (checking()) return;
+    this.watcher = new Watcher();
+    cx.timer.every(1000, () => this.watcher.poll());
   }
 
   button(t, id, glyph, label, action) {
@@ -37,6 +52,7 @@ export default class AgentsPro extends View {
 
   render() {
     const t = theme();
+    if (this.settings) return this.settings.render(t);
     const node = findNode(layout(), SIDEBAR.id);
     const narrow = !expanded(node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH);
     const grouped = groupedBySpace();
@@ -44,9 +60,12 @@ export default class AgentsPro extends View {
     const sort = this.button(t, "agents-pro-sort", grouped ? "layers" : "clock",
       `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
       () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
+    const gear = this.button(t, "agents-pro-settings", "settings", "Agents Pro settings",
+      () => openOverlay({ mod: "agents-pro", kind: "dialog", width: 460, height: 590, props: { settings: true } }));
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!narrow, el => el.child(h_flex().h(30).flex_none().px(8).mx(8).mt(6).items_center().justify_between()
-        .text_size(11.5).font_medium().text_color(t.dim).child(this.title(t)).child(sort)))
+        .text_size(11.5).font_medium().text_color(t.dim).child(this.title(t))
+        .child(h_flex().gap(2).items_center().child(sort).child(gear))))
       .when(!narrow && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
