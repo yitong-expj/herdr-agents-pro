@@ -1,8 +1,10 @@
 // agents-pro/settings.js: the Settings dialog behind the gear in the Agents header.
 // Turns notification cards and the global shortcut on or off, and records the shortcuts: the global one
 // (any app) and the two in-app ones (Herdr in front), each group marked with where it works.
-// Updated: 2026-12-12 23:06
-// Version: 1.11
+// Updated: 2026-12-13 16:06
+// Version: 2.1
+// 2.1: while the layout doesn't use this mod for Herdr's notices, the Notifications group says how
+//      (toastHint): otherwise Herdr shows its own notice in its window next to each card.
 // 1.11: Esc while recording only cancels it; Herdr's own Esc binding used to close the whole dialog.
 // 1.10: guards again at every recording start; a keys.json reload drops them (seen after our own save).
 // 1.9: guard actions are named after the chord, a newly saved chord is guarded too, one save at a time.
@@ -29,7 +31,7 @@
 
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, closeOverlay, props, run } from "herdr";
+import { agents, closeOverlay, layout, props, run } from "herdr";
 import {
   APP_DEFAULTS, APP_SHORTCUTS, GLOBAL_DEFAULT, appKeyState, boundChords, canonKeys, cardFor, ensure, loadPrefs, prefs,
   sendCard, setAppKey, setPref, status, supported,
@@ -38,6 +40,10 @@ import {
 const GLYPH = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
 const NAMES = { space: "Space", enter: "↩", tab: "⇥", escape: "⎋", backspace: "⌫", left: "←", right: "→", up: "↑", down: "↓" };
 const MODIFIER_KEYS = new Set(["shift", "control", "ctrl", "alt", "option", "cmd", "platform", "super", "function", "fn"]);
+
+// True while the shown layout doesn't name this mod as its toast mod: Herdr's own notice would then
+// show in its window too, for every agent a card already shows.
+export const toastHint = () => layout()?.toast !== "agents-pro";
 
 // "ctrl-alt-j" -> ["⌃", "⌥", "J"]
 export function keyParts(s) {
@@ -287,9 +293,12 @@ export class Settings {
       .child(this.section(t, "Notifications", null,
         "A card over every app when an agent needs you, or finishes while you're away. Click it to jump to that agent.",
         this.toggle(t, "agents-pro-cards", p.cards, () => setPref("cards", !p.cards)),
-        mac && h_flex().gap(8).items_center().justify_between()
-          .child(this.button(t, "agents-pro-test", "Send a test card", test, p.cards && !!this.helper))
-          .child(this.link(t, "agents-pro-herdr-alerts", "Herdr's alert settings", () => run("app.settings", { section: "alerts" }), "chevron-right"))))
+        mac && v_flex().gap(8)
+          .child(h_flex().gap(8).items_center().justify_between()
+            .child(this.button(t, "agents-pro-test", "Send a test card", test, p.cards && !!this.helper))
+            .child(this.link(t, "agents-pro-herdr-alerts", "Herdr's alert settings", () => run("app.settings", { section: "alerts" }), "chevron-right")))
+          .when(toastHint(), el => el.child(div().text_size(11.5).line_height("16px").text_color(t.dim)
+            .child('Herdr also shows its own notice in its window. To see only the card, add "toast": "agents-pro" at the top level of your layout file.')))))
       .child(this.section(t, "Global shortcut", this.scope(t, "ANY APP"),
         "From any app, bring Herdr forward on the agent at the top of the list.",
         this.toggle(t, "agents-pro-hotkey", p.hotkeyOn, () => setPref("hotkeyOn", !p.hotkeyOn)),

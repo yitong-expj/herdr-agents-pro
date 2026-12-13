@@ -3,8 +3,12 @@
   docs/cover/cover.html: the gallery cover (preview.png) for Agents Pro, 1280x800 CSS px, exported at 2x.
   The list is redrawn from RECIPE.md's sizes and colors; program icons load from Herdr's own
   ~/.config/herdr-app/icons (not shipped in this repo). Export: docs/cover/render.sh
-  Updated: 2026-12-08 21:20
-  Version: 1.2
+  Updated: 2026-12-13 11:50
+  Version: 3.1
+  3.1: no key caps and no chips under the pitch; the card reads as a notification: a corner of the
+       macOS menu bar above it, a ringing bell beside it, and streaks from the screen edge it slid in from.
+  2.1: 1.1.0's two macOS extras: a notification card (helper/card.html's capsule) over the list, and the
+       ⌃⌥O key caps under the pitch; chips and subtitle follow.
   1.2: home folder comes from ?home= (no personal path in the file); count 6; list moved left so the callouts fit.
   1.1: first version.
 -->
@@ -53,11 +57,9 @@
   .tagline { font-family: var(--serif); font-style: italic; font-size: 40px; line-height: 1.12; margin-top: 30px; color: #E4E4E6; }
   .tagline b { font-weight: 400; color: var(--red); font-style: italic; }
   .sub { font-size: 17px; line-height: 1.55; color: var(--dim); margin-top: 22px; max-width: 420px; }
-  .feats { margin-top: 34px; display: flex; flex-wrap: wrap; gap: 8px; max-width: 440px; }
-  .feats span { font-family: var(--mono); font-size: 12.5px; color: #C9CACD; padding: 6px 11px; border: 1px solid #FFFFFF1A; border-radius: 999px; background: #FFFFFF06; }
 
   /* Right: the list, drawn at Herdr's own sizes, then zoomed */
-  .stage { position: absolute; left: 560px; top: 50%; transform: translateY(-50%); }
+  .stage { position: absolute; left: 560px; top: calc(50% + 26px); transform: translateY(-50%); }
   .panel { zoom: 1.62; width: 300px; background: var(--panel); border: 1px solid #FFFFFF12; border-radius: 14px; padding-bottom: 8px;
     box-shadow: 0 1px 0 #FFFFFF0D inset, 0 30px 60px -20px #000000E6, 0 10px 24px -12px #000000CC; }
   .head { height: 30px; margin: 6px 8px 0; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 500; color: var(--dim); }
@@ -93,6 +95,38 @@
   .ring { position: relative; }
   .ring i { position: absolute; border-radius: 50%; }
 
+  /* The notification card: helper/card.html's capsule (360x54), zoomed, floating over the list */
+  .card { position: absolute; zoom: 1.24; left: 620px; top: 82px; width: 360px; height: 54px; border-radius: 27px; background: #1d1a17;
+    box-shadow: inset 0 0 0 1px #FF4D5C73, 0 24px 48px -12px #000000F0, 0 0 60px -10px #FF4D5C40;
+    display: flex; align-items: center; gap: 11px; padding: 0 16px 0 9px; }
+  .card .av { position: relative; flex: none; width: 36px; height: 36px; }
+  .card .ctile { position: absolute; inset: 0; border-radius: 50%; display: grid; place-items: center; background: #10A37F29; box-shadow: inset 0 0 0 1px #10A37F80; }
+  .card .cring { position: absolute; left: -3px; top: -3px; width: 42px; height: 42px; transform: rotate(-90deg); overflow: visible; }
+  .card .cring circle { fill: none; stroke-width: 1.6; stroke: #FF4D5C; stroke-linecap: round; stroke-dasharray: 125.66; stroke-dashoffset: 38; opacity: .9; }
+  .card .cbody { flex: 1; min-width: 0; }
+  .card .pj { font-weight: 650; font-size: 13px; color: #F1E6D2; }
+  .card .pj span { font: 500 10.5px/1 "SF Mono", Menlo, monospace; color: #8C7C62; margin-left: 6px; }
+  .card .su { margin-top: 3px; font-size: 12px; color: #ECE0CBD9; white-space: nowrap; }
+  .card .st { display: flex; align-items: center; gap: 6px; font: 700 9.5px/1 "SF Mono", Menlo, monospace; letter-spacing: 1.6px; color: #FF4D5C; }
+  .card .st i { width: 7px; height: 7px; border-radius: 50%; background: #FF4D5C; box-shadow: 0 0 8px #FF4D5C; }
+  .card-note { position: absolute; left: 790px; top: 76px; font-family: var(--mono); font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--dim); }
+
+  /* Notification cues: the screen's top-right corner (menu bar), a ringing bell, slide-in streaks */
+  .menubar { position: absolute; top: 0; left: 560px; right: 0; height: 30px; display: flex; align-items: center; justify-content: flex-end; gap: 16px;
+    padding-right: 22px; font: 500 13px/1 var(--ui); color: #D9D9DC; background: linear-gradient(90deg, #FFFFFF00, #FFFFFF12 45%);
+    border-bottom: 1px solid; border-image: linear-gradient(90deg, #FFFFFF00, #FFFFFF1F 45%) 1; }
+  .mb-ic { display: flex; align-items: center; gap: 14px; }
+  .mb-ic svg { display: block; }
+  .bell { position: absolute; left: 708px; top: 108px; width: 46px; height: 46px; }
+  .bell .b { position: absolute; inset: 0; border-radius: 50%; display: grid; place-items: center; background: #2A1416;
+    box-shadow: inset 0 0 0 1px #FF4D5C80, 0 0 26px -2px #FF4D5C66; }
+  .bell .b svg { transform: rotate(-16deg); }
+  .bell .wave { position: absolute; overflow: visible; }
+  .bell .dot { position: absolute; right: 1px; top: 1px; width: 11px; height: 11px; border-radius: 50%; background: #FF4D5C; box-shadow: 0 0 0 2.5px var(--page); }
+  .streaks { position: absolute; left: 1224px; top: 112px; width: 56px; height: 48px; }
+  .streaks i { position: absolute; left: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #FF4D5C99, #FF4D5C00); }
+  .streaks i:nth-child(1) { top: 8px; width: 44px; } .streaks i:nth-child(2) { top: 23px; width: 56px; } .streaks i:nth-child(3) { top: 38px; width: 34px; }
+
   /* Callouts: the inbox order, numbered */
   .callouts { position: absolute; top: 0; left: calc(300px * 1.62 + 22px); width: 190px; height: 100%; }
   .co { position: absolute; left: 0; display: flex; align-items: stretch; gap: 12px; }
@@ -111,8 +145,7 @@
   <div class="kicker"><i></i>A mod for Herdr</div>
   <h1>Agents<br><em>Pro</em></h1>
   <p class="tagline">The agent that <b>needs you</b><br>is always on top.</p>
-  <p class="sub">Herdr's Agents list, sorted like an inbox. Finished while you were away? It keeps a red dot until you look.</p>
-  <div class="feats"><span>pins</span><span>helper trees</span><span>remote badges</span><span>keys follow the order</span><span>no network</span></div>
+  <p class="sub">Herdr's Agents list, sorted like an inbox. Finished while you were away? It keeps a red dot until you look. On macOS, a card finds you in any app.</p>
 </section>
 
 <div class="stage">
@@ -125,6 +158,12 @@
   </div>
   <div class="callouts" id="callouts"></div>
 </div>
+
+<div class="menubar"><span class="mb-ic" id="mb"></span><span>Fri 9:41</span></div>
+<div class="card-note">Over any app</div>
+<div class="streaks"><i></i><i></i><i></i></div>
+<div class="bell" id="bell"></div>
+<div class="card" id="card"></div>
 
 <div class="grain"></div>
 
@@ -200,6 +239,23 @@ for (const g of [1, 2, 3, 4]) {
     <div class="br"></div><div class="lab"><span class="num">0${g}</span><span class="what">${LABELS[g]}</span></div></div>`);
 }
 document.getElementById("callouts").innerHTML = out.join("");
+// The card for the blocked row, as the helper would draw it.
+document.getElementById("card").innerHTML = `<div class="av"><div class="ctile">${icon("codex", false, 19)}</div>
+  <svg class="cring" viewBox="0 0 42 42"><circle cx="21" cy="21" r="20"/></svg></div>
+  <div class="cbody"><div class="pj">api-server<span>Codex</span></div><div class="su">Run the migration on staging?</div></div>
+  <span class="st"><i></i>WAITING</span>`;
+// Menu bar status icons (Wi-Fi, battery), and the bell with its ringing arcs.
+document.getElementById("mb").innerHTML = `<svg width="17" height="13" viewBox="0 0 17 13" fill="none" stroke="#D9D9DC" stroke-width="1.7" stroke-linecap="round">
+  <path d="M1.5 4.6a10 10 0 0 1 14 0"/><path d="M4 7.3a6.4 6.4 0 0 1 9 0"/><circle cx="8.5" cy="10.6" r="1.2" fill="#D9D9DC" stroke="none"/></svg>
+  <svg width="26" height="13" viewBox="0 0 26 13"><rect x=".75" y=".75" width="21.5" height="11.5" rx="3.2" fill="none" stroke="#D9D9DC99" stroke-width="1.2"/>
+  <rect x="2.6" y="2.6" width="14" height="7.8" rx="1.8" fill="#D9D9DC"/><rect x="23.4" y="4.3" width="1.8" height="4.4" rx=".9" fill="#D9D9DC99"/></svg>`;
+document.getElementById("bell").innerHTML = `
+  <svg class="wave" style="left:-15px;top:5px" width="16" height="36" viewBox="0 0 16 36" fill="none" stroke="#FF4D5C" stroke-width="2" stroke-linecap="round">
+    <path d="M11 9a13 13 0 0 0 0 18" opacity=".9"/><path d="M5 4a20 20 0 0 0 0 28" opacity=".45"/></svg>
+  <div class="b"><svg width="22" height="22" viewBox="0 0 24 24" fill="#FFD7D2">
+    <path d="M12 2.5a1.6 1.6 0 0 1 1.6 1.6v.6a6.4 6.4 0 0 1 4.8 6.2v4.3l1.9 2.6a.9.9 0 0 1-.7 1.4H4.4a.9.9 0 0 1-.7-1.4l1.9-2.6v-4.3a6.4 6.4 0 0 1 4.8-6.2v-.6A1.6 1.6 0 0 1 12 2.5Z"/>
+    <path d="M9.4 20.4h5.2a2.6 2.6 0 0 1-5.2 0Z"/></svg></div>
+  <i class="dot"></i>`;
 document.fonts.ready.then(() => document.body.dataset.ready = "1");
 </script>
 </body>

@@ -1,10 +1,12 @@
 // agents-pro/helper/helper.js: the macOS side of Agents Pro's notifications and global shortcuts.
-// Runs under macOS's own JavaScript for Automation: /usr/bin/osascript -l JavaScript helper.js --dir <data dir> --template <card.html>
+// Runs under macOS's own JavaScript for Automation: /usr/bin/osascript -l JavaScript helper.js --dir <data dir> --template <card.html> [--herdr-pid <pid>]
 // Draws a card over every app when the mod drops one in <dir>/inbox, and listens for the system-wide
 // shortcut that brings Herdr forward on the top agent. Started only when the person turns on
 // notifications or that shortcut. Nothing to build or install. No network; it only reads and writes <dir> and runs Herdr's own CLI.
-// Updated: 2026-12-12 22:51
-// Version: 2.6
+// Updated: 2026-12-12 23:14
+// Version: 2.7
+// 2.7: follows one Herdr, the one whose pid the mod passes (--herdr-pid): with two Herdr apps open, the
+//      first one macOS listed came forward, and either one quitting stopped the helper.
 // 2.6: Herdr comes forward with NSRunningApplication.activateWithOptions (`open -b` returned 0 but left
 //      the other app in front); a card file that doesn't parse yet is retried for 2s (the mod may still
 //      be writing it) before it's dropped as bad.
@@ -23,7 +25,7 @@
 //              (polled twice a second; a missing or empty one is off)
 // inbox/*.json: { "state": "wait"|"done", "project", "meta", "summary", "icon": "/abs/file.svg"|null,
 //                 "action": { "name": "agent.focus", "args": { "terminal": ... } } | null }
-// status.json (written here): { pid, version, cards, hotkeys: { top: { keys, state: "ok"|"taken"|"unsupported" } } }
+// status.json (written here): { pid, version, herdrPid, cards, hotkeys: { top: { keys, state: "ok"|"taken"|"unsupported" } } }
 // card.html: {{state}} {{label}} {{brand}} {{icon}} {{project}} {{meta}} {{summary}} {{duration}};
 //            <meta name="pm-size" content="360x54"> sets the card size. Re-read for every card.
 //
@@ -48,14 +50,24 @@ ObjC.bindFunction('open', ['int', ['char *', 'int']]);
 ObjC.bindFunction('flock', ['int', ['int', 'int']]);
 ObjC.bindFunction('getpid', ['int', []]);
 
-const VERSION = "2.6";
+const VERSION = "2.7";
 const HERDR_BUNDLE = 'dev.herdr.app';
 const MAX_CARDS = 3, GAP = 8, MARGIN = 14, DURATION = 8;
 const SLIDE_IN = 0.28, SLIDE_OUT = 0.22, SHIFT = 0.2, CLOSE_ZONE = 44;
 const FALLBACK_BRAND = '201,168,90';
 
 const fm = $.NSFileManager.defaultManager;
-let dataDir = '', templatePath = '', logPath = '';
+let dataDir = '', templatePath = '', logPath = '', herdrPid = 0;
+
+// The Herdr this helper works for: the one with herdrPid, else (no pid, or it isn't Herdr) the first one running.
+function herdrApp() {
+  if (herdrPid) {
+    const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(herdrPid);
+    if (!a.isNil() && ObjC.unwrap(a.bundleIdentifier) === HERDR_BUNDLE) return a;
+  }
+  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier($(HERDR_BUNDLE));
+  return apps.count > 0 ? apps.objectAtIndex(0) : null;
+}
 
 // MARK: files and log
 
@@ -103,7 +115,7 @@ let cardsOn = false, lastConfig;
 function writeStatus() {
   const keys = {};
   for (const [name, h] of Object.entries(hotkeys)) keys[name] = { keys: h.spec, state: h.state };
-  writeText(`${dataDir}/status.json`, JSON.stringify({ pid: $.getpid(), version: VERSION, cards: cardsOn, hotkeys: keys }));
+  writeText(`${dataDir}/status.json`, JSON.stringify({ pid: $.getpid(), version: VERSION, herdrPid, cards: cardsOn, hotkeys: keys }));
 }
 
 function loadConfig() {
@@ -143,8 +155,8 @@ function goToHerdr(command, t0, why) {
   if (url.isNil()) { log(`${why}: Herdr not found`); return; }
   // Activated directly: `open -b` from this background process returned 0 but left the other app in
   // front (macOS's cooperative activation); NSRunningApplication's activate works after a click or a hot key.
-  const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier($(HERDR_BUNDLE));
-  if (apps.count > 0) apps.objectAtIndex(0).activateWithOptions($.NSApplicationActivateAllWindows);
+  const app = herdrApp();
+  if (app) app.activateWithOptions($.NSApplicationActivateAllWindows);
   else spawn('/usr/bin/open', ['-b', HERDR_BUNDLE], 'open', t0, why);
   if (command) spawn($.NSBundle.bundleWithURL(url).executablePath.js, ['do', ...command], command[0], t0, why);
 }
@@ -382,6 +394,7 @@ function run(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--dir') dataDir = argv[++i] ?? '';
     else if (argv[i] === '--template') templatePath = argv[++i] ?? '';
+    else if (argv[i] === '--herdr-pid') herdrPid = Number(argv[++i]) || 0;
   }
   if (!dataDir || !templatePath) {
     $.NSFileHandle.fileHandleWithStandardError.writeData($('usage: osascript -l JavaScript helper.js --dir <data dir> --template <card.html>\n').dataUsingEncoding($.NSUTF8StringEncoding));
@@ -425,7 +438,10 @@ function run(argv) {
   $.NSWorkspace.sharedWorkspace.notificationCenter.addObserverForNameObjectQueueUsingBlock(
     $.NSWorkspaceDidTerminateApplicationNotification, $(), $.NSOperationQueue.mainQueue, guarded('quit', n => {
       const a = n.userInfo.objectForKey($.NSWorkspaceApplicationKey);
-      if (!a.isNil() && ObjC.unwrap(a.bundleIdentifier) === HERDR_BUNDLE) quit('Herdr quit, helper exits');
+      if (a.isNil() || ObjC.unwrap(a.bundleIdentifier) !== HERDR_BUNDLE) return;
+      // Another Herdr (a second copy of the app) quitting leaves ours running.
+      if (herdrPid && Number(a.processIdentifier) !== herdrPid) return;
+      quit('Herdr quit, helper exits');
     }));
 
   log(`started ${VERSION}`);

@@ -4,8 +4,9 @@
 // helper/helper.js, a script for macOS's own JavaScript for Automation: this module starts it with
 // /usr/bin/osascript in the background and talks to it through files in data/agents-pro/.
 // Nothing to build or install. No network.
-// Updated: 2026-12-12 23:04
-// Version: 1.9
+// Updated: 2026-12-12 23:14
+// Version: 1.10
+// 1.10: passes this Herdr's pid to the helper (--herdr-pid "$PPID"), so it follows the right one when two are open.
 // 1.9: setAppKey refuses a chord any keys.json line has, even one for the same command (it used to take
 //      that line over, and a later Reset would have rewritten it); its own line is rewritten in place.
 // 1.8: chords are compared in one spelling (canonKeys: ctrl-alt-shift-cmd order), so "cmd-alt-h" in keys.json
@@ -196,7 +197,8 @@ async function apply() {
   const running = await status();
   if (running && running.version !== await sourceVersion()) await stop(running.pid);
   // A second copy exits at once (one helper per folder), so starting it again is harmless.
-  await run("/bin/sh", ["-c", `/usr/bin/osascript -l JavaScript ${q(HELPER())} --dir ${q(DIR())} --template ${q(`${SRC()}/card.html`)} >/dev/null 2>&1 &`]);
+  // $PPID is the process that ran /bin/sh: this Herdr. The helper follows that one when several are open.
+  await run("/bin/sh", ["-c", `/usr/bin/osascript -l JavaScript ${q(HELPER())} --dir ${q(DIR())} --template ${q(`${SRC()}/card.html`)} --herdr-pid "$PPID" >/dev/null 2>&1 &`]);
   return { ok: true, state: "on" };
 }
 
