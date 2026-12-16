@@ -17,6 +17,7 @@ The agent that needs you is on top, then the ones that finished while you were a
 - **Your keys follow the list**: `agent.next`, `agent.prev` and `agent.select` use the order you see. `agent.select {"index":1}` always jumps to the top row.
 - **Readable rows**: a status mark (breathing ring when waiting, turning pixel ring when running, check when done), the agent's icon on a brand-colored tile, the space name, a badge with the machine name for remote agents, the session title, and the time in the current state.
 - **Every agent Herdr knows**: icons come from Herdr's own program table, so new agents get their icon without an update. 16 agents have a brand color; black-and-white brands and unknown agents use a neutral tile.
+- **Parked folder**: hover a row and click the box icon to park an agent you aren't following for now. Parked agents leave the list for the `Parked` row at its bottom (always there, `Parked 0` when empty); click it to show or hide them. They stay there until you move them back (the same button). The `Parked` row shows the most urgent state inside, and turns red when a parked agent needs you.
 - Keeps the shipped list's features: pins, sub-agent (helper) trees, "Grouped by space" sort, and the narrow icon rail.
 
 ## Cards and ⌃⌥O (macOS)
@@ -63,8 +64,8 @@ To undo, set the block back to `{ "mod": "sheet-side", "props": { "part": "agent
 Mods run as trusted code, so here is what this one does:
 
 - It makes no network requests.
-- To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses.
-- The list alone runs no programs and writes only its own `localStorage` (state-change times, folded helpers, pending pins).
+- To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses. To park one it calls `hc label <terminal> agents-pro.parked=1`; moving it back removes that label.
+- The list alone runs no programs and writes only its own `localStorage` (state-change times, folded helpers, pending pins, whether the Parked folder is open).
 - Notifications and the global shortcut are off until you turn them on. On macOS, turning either on runs `helper/helper.js`, a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). The mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, brings Herdr forward, and runs Herdr's own CLI. It exits when both are off or Herdr quits. It needs no Accessibility permission.
 - As your layout's toast mod, it draws Herdr's notices the way the shipped `toast` mod does. It hides only an agent's own notice, and only while notification cards are on and the script runs; to check that the script runs, it uses `/bin/kill -0`.
 - It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`.
@@ -115,6 +116,12 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
   - 会话标题。
   - 停留在当前状态的时长。
 - **Herdr 认得的 agent 都支持**：图标直接取自 Herdr 自带的程序表。Herdr 以后新增 agent，图标会自动出现，不用更新这个 mod。有 16 种 agent 配了品牌色。标志只有黑白的品牌，以及 Herdr 新增的 agent，用中性底块。
+- **Parked 文件夹**：暂时不跟进的 agent，可以收进文件夹。
+  - 列表最底下始终有一行 `Parked`。没有收进去的 agent 时，它显示 `Parked 0`。
+  - 把鼠标移到某一行上，点盒子图标，这个 agent 就离开列表，收进 `Parked`。
+  - 点 `Parked` 行，展开或收起里面的 agent。
+  - 收进去的 agent 不会自己出来。要移回列表，再点一次同一个按钮。
+  - `Parked` 行显示里面最急的状态。里面有 agent 等你时，这一行变红。
 - **保留 Herdr 自带列表的功能**：置顶、子 agent 树、「按空间分组」排序和窄栏图标模式都还在。
 
 ## 通知卡片和 ⌃⌥O（macOS）
@@ -168,8 +175,8 @@ and use it for the agents block of my sidebar layout and as that layout's toast 
 Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 
 - 不联网。
-- 置顶 agent 时，它调用 `hc label <terminal> herdr.pinned=1`。Herdr 自带的置顶功能用的也是这个标签。
-- 只用列表本身时，它不运行任何程序，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择，以及还没生效的置顶。
+- 置顶 agent 时，它调用 `hc label <terminal> herdr.pinned=1`。Herdr 自带的置顶功能用的也是这个标签。把 agent 收进 Parked 时，它调用 `hc label <terminal> agents-pro.parked=1`；移回列表时删掉这个标签。
+- 只用列表本身时，它不运行任何程序，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择、还没生效的置顶，以及 Parked 文件夹是否展开。
 - 通知和全局快捷键默认关闭。在 macOS 上打开任意一项后，它会用系统自带的 `osascript` 在后台运行本文件夹里的脚本 `helper/helper.js`。不用下载，也不用编译。
   - mod 只在启动和停止这个脚本时用 `exec`，用到 `/bin/sh`、`/bin/kill`、`/bin/sleep`。
   - 脚本负责画卡片、监听那一个快捷键、把 Herdr 切到前台，并运行 Herdr 自带的命令行。

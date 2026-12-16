@@ -2,8 +2,13 @@
 // Order: waiting (blocked) > unread done > running (working) > read done (idle); same state: latest change first.
 // Unread = Herdr's own "done" (finished while you were not looking); Herdr turns it into "idle" once you look.
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-12 20:05
-// Version: 2.1
+// Updated: 2026-12-16 21:39
+// Version: 3.2
+// 3.2: the Parked row always shows while there are agents, "Parked 0" included (no chevron, no click,
+//      a tooltip says how to park).
+// 3.1: "Parked" folder. A row's hover button parks an agent (core label agents-pro.parked, written with
+//      hc label like a pin); parked agents leave the list for one folding row at its bottom, with the
+//      most urgent state inside on it. They come back only by hand. Pins and parks share one writer.
 // 2.1: exports cleanTitle for the notification cards (alerts.js).
 // 1.4: removed sheet-side's status sections and "idle.open" (never reached: grouped mode groups by space);
 //      helper rows always use the 70% status mark, in both sort modes.
@@ -144,12 +149,21 @@ function helperChoices() {
 }
 const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON.stringify(choices));
 
+// Core labels behind the two row flags. An empty value removes the label.
+const FLAGS = { pin: "herdr.pinned", park: "agents-pro.parked" };
+
+// The Parked folder is open ("1") or closed (default), as the person last left it.
+function parkedOpen() {
+  try { return localStorage.getItem("parked.open") === "1"; } catch { return false; }
+}
+
 export class AgentList {
   constructor(cx, persist) {
     this.persist = persist;
     this.folded = new Set();
-    this.pendingPins = new Map();
-    this.writingPins = new Set();
+    // Per flag: address -> the click not yet confirmed by the core, and rows with a write in flight.
+    this.pending = { pin: new Map(), park: new Map() };
+    this.writing = { pin: new Set(), park: new Set() };
     this.restoringPins = new Set();
     try { this.changed = JSON.parse(localStorage.getItem("agents.changed") ?? "{}"); }
     catch { this.changed = {}; }
@@ -183,46 +197,62 @@ export class AgentList {
     if (pending.length !== pins.length) localStorage.setItem("agents.pendingPins", JSON.stringify(pending));
   }
 
-  togglePin(agent, cx) {
-    const request = this.pendingPins.get(agent.address);
-    this.writePin(agent.address, !(request?.visible ? request.pinned : agent.pinned), cx);
-  }
-
-  writePin(address, pinned, cx) {
-    const request = { pinned, accepted: false, visible: true };
-    this.pendingPins.set(address, request);
+  // Set a row flag (pin or park). The row changes at once; the core label confirms it, and a failed
+  // write puts the row back as soon as the call returns.
+  writeFlag(kind, address, on, cx) {
+    const pending = this.pending[kind], writing = this.writing[kind];
+    const request = { on, accepted: false, visible: true };
+    pending.set(address, request);
     this.hovered = null;
     cx.notify();
     // The feedback can expire while an older request still holds up this one.
     cx.timer.after(4000, cx => {
-      if (this.pendingPins.get(address) !== request) return;
+      if (pending.get(address) !== request) return;
       request.visible = false;
-      if (request.accepted) this.pendingPins.delete(address);
+      if (request.accepted) pending.delete(address);
       cx.notify();
     });
 
-    // Use the same core label as terminal.pin, with a result we can check.
-    // Serialize clicks on one row so a slow pin cannot overwrite a newer unpin.
-    if (this.writingPins.has(address)) return;
-    this.writingPins.add(address);
+    // A pin uses the same core label as terminal.pin, with a result we can check.
+    // Serialize clicks on one row so a slow write cannot overwrite a newer one.
+    if (writing.has(address)) return;
+    writing.add(address);
     cx.spawn(async cx => {
       try {
-        for (let next = this.pendingPins.get(address); next; next = this.pendingPins.get(address)) {
+        for (let next = pending.get(address); next; next = pending.get(address)) {
           let accepted = false;
           try {
-            const result = await hc(["label", address, `herdr.pinned=${next.pinned ? "1" : ""}`]);
+            const result = await hc(["label", address, `${FLAGS[kind]}=${next.on ? "1" : ""}`]);
             accepted = result.code === 0;
           } catch {}
-          if (this.pendingPins.get(address) !== next) continue;
+          if (pending.get(address) !== next) continue;
           if (accepted && next.visible) next.accepted = true;
-          else this.pendingPins.delete(address);
+          else pending.delete(address);
           cx.notify();
           break;
         }
       } finally {
-        this.writingPins.delete(address);
+        writing.delete(address);
       }
     });
+  }
+
+  // What a row shows for a flag: the unconfirmed click while it is fresh, else the core's value.
+  flag(kind, address, actual) {
+    const request = this.pending[kind].get(address);
+    if (!request?.visible) return actual;
+    if (request.accepted && actual === request.on) {
+      this.pending[kind].delete(address);
+      return actual;
+    }
+    return request.on;
+  }
+
+  rowButton(t, id, icon, label, action) {
+    return div().id(id).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
+      .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(label)
+      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); })
+      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(13));
   }
 
   track(list, now) {
@@ -297,15 +327,12 @@ export class AgentList {
           .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
         .when(folded, btn => btn.child(String(members.length)))))
-      .when(this.hovered === a.address, el => el.child(
-        div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
-          .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(a.pinned ? "Unpin" : "Pin to the top")
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            this.togglePin(a, cx);
-          })
-          .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
+      // Hover: park / move back, and (outside the folder) pin / unpin
+      .when(this.hovered === a.address, el => el.child(h_flex().gap(1).flex_none().items_center()
+        .child(this.rowButton(t, `park-${a.address}`, "archive", a.parked ? "Move back to the list" : "Park",
+          cx => this.writeFlag("park", a.address, !a.parked, cx)))
+        .when(!a.parked, el => el.child(this.rowButton(t, `pin-${a.address}`, a.pinned ? "pin-off" : "pin",
+          a.pinned ? "Unpin" : "Pin to the top", cx => this.writeFlag("pin", a.address, !a.pinned, cx))))))
       .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)));
   }
 
@@ -325,15 +352,10 @@ export class AgentList {
   rows(t, rail) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
-    const list = agents().map(agent => {
-      const request = this.pendingPins.get(agent.address);
-      if (!request?.visible) return agent;
-      if (request.accepted && agent.pinned === request.pinned) {
-        this.pendingPins.delete(agent.address);
-        return agent;
-      }
-      return { ...agent, pinned: request.pinned };
-    });
+    const labels = new Map(all.map(k => [k.address, k.labels ?? {}]));
+    const list = agents().map(agent => ({ ...agent,
+      pinned: this.flag("pin", agent.address, agent.pinned),
+      parked: this.flag("park", agent.address, Boolean(labels.get(agent.address)?.[FLAGS.park])) }));
     const listed = new Map(list.map(a => [a.address, a.status]));
     const families = new Map();
     for (const k of all) {
@@ -360,11 +382,14 @@ export class AgentList {
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
       || b.agent.seq - a.agent.seq);
-    const pinned = top.filter(item => item.agent.pinned);
-    const rest = top.filter(item => !item.agent.pinned);
+    // Parked agents leave the list for the folder at its bottom, pinned or not.
+    const parked = top.filter(item => item.agent.parked);
+    const pinned = top.filter(item => item.agent.pinned && !item.agent.parked);
+    const rest = top.filter(item => !item.agent.pinned && !item.agent.parked);
 
     const ordered = [...pinned, ...rest];
-    setAgentOrder(ordered.map(({ agent }) => agent.address));
+    // Agent keys reach parked agents last, in the folder's order.
+    setAgentOrder([...ordered, ...parked].map(({ agent }) => agent.address));
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
     if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
       .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
@@ -372,7 +397,7 @@ export class AgentList {
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
       .child(mark(t, a.status, true))));
 
-    const titles = labelsFor(ordered.map(({ agent }) => agent));
+    const titles = labelsFor([...ordered, ...parked].map(({ agent }) => agent));
     const shown = focused()?.agent;
     const choices = helperChoices();
     const expand = ({ agent: a }) => {
@@ -383,8 +408,35 @@ export class AgentList {
       return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
         ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed)))];
     };
+    // The Parked folder: one row with the count and the most urgent state inside (a read done shows
+    // nothing), open or closed as last left. Nothing comes out by itself, so the row carries the news.
+    // It shows whenever there are agents, empty too, so the place to park is always in sight.
+    const folder = () => {
+      if (!top.length) return [];
+      const empty = parked.length === 0;
+      const open = parkedOpen() && !empty;
+      const urgent = parked.reduce((top, { state }) => urgency(state) > urgency(top) ? state : top, null);
+      const header = h_flex().id("agents-parked").mt(4).h(30).px(8).gap(7).flex_none().items_center().rounded(7)
+        .text_size(11.5).text_color(t.dim)
+        .when(urgent === "blocked", el => el.bg(PB.blocked + "24"))
+        .tooltip(empty ? "Hover a row and click its box icon to park it here"
+          : open ? "Hide parked agents" : "Show parked agents")
+        .when(!empty, el => el.hover(s => s.bg(t.hover)).cursor_pointer()
+          .on_click((_e, cx) => {
+            try { localStorage.setItem("parked.open", open ? "0" : "1"); } catch {}
+            cx.notify();
+          }))
+        .child(svg("mods/workspace-chrome/archive.svg").size(13).flex_none())
+        .child(div().font_medium().child("Parked"))
+        .child(div().opacity(0.8).child(String(parked.length)))
+        .child(div().flex_1())
+        .when(Boolean(urgent) && urgent !== "idle", el => el.child(mark(t, urgent, true)))
+        .when(!empty, el => el.child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(13).flex_none()));
+      return [header, ...(open ? parked.flatMap(expand) : [])];
+    };
+
     // Priority order: one flat list, no group headers (pinned agents still lead)
-    if (byPriority) return ordered.flatMap(expand);
+    if (byPriority) return [...ordered.flatMap(expand), ...folder()];
 
     // Grouped by space: Pinned first, then one group per space; a header click folds it for the session.
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
@@ -409,6 +461,6 @@ export class AgentList {
         .when(!open && top && top !== "idle", el => el.child(mark(t, top, true)))
         .when(!open, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(13).text_color(t.dim)));
       return [header, ...(open ? members.flatMap(expand) : [])];
-    });
+    }).concat(folder());
   }
 }
