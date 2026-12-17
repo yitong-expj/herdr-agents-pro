@@ -2,7 +2,7 @@
 
 **English** · [中文](#中文)
 
-Never miss the agent that needs you. Agents Pro is a mod for the [Herdr](https://herdr.dev) desktop app. It turns the Agents list in the left sidebar into an inbox, shows your plan limits under it, and marks agents that serve a web page. On macOS it can also call you back from any app.
+Never miss the agent that needs you. Agents Pro is a mod for the [Herdr](https://herdr.dev) desktop app. It turns the Agents list in the left sidebar into an inbox, shows your plan limits under it, and marks agents that started a server. On macOS it can also call you back from any app.
 
 ![Agents Pro](preview.png)
 
@@ -15,7 +15,7 @@ The agent that needs you is on top, then the ones that finished while you were a
 - **Inbox order**: waiting > unread done > running > read done. Inside one state, the most recent change comes first. Pinned agents stay on top.
 - **Unread mark**: an agent that finished while you were looking elsewhere keeps a small red dot on its check mark. The dot goes away when you focus that agent. This is Herdr's own `done` → `idle` change; the mod keeps no read state of its own.
 - **Your keys follow the list**: `agent.next`, `agent.prev` and `agent.select` use the order you see. `agent.select {"index":1}` always jumps to the top row.
-- **Readable rows**: a status mark (breathing ring when waiting, turning pixel ring when running, check when done), the agent's icon on a brand-colored tile, the space name, a badge with the machine name for remote agents, the session title, and the time in the current state.
+- **Readable rows**: a status mark (breathing ring when waiting, turning pixel ring when running, check when done), the agent's icon on a brand-colored tile, the space name, a badge with the machine name for remote agents, a teal globe when the agent has started a server, the session title, and the time in the current state.
 - **Every agent Herdr knows**: icons come from Herdr's own program table, so new agents get their icon without an update. 16 agents have a brand color; black-and-white brands and unknown agents use a neutral tile.
 - **Parked folder**: hover a row and click the box icon to park an agent you aren't following for now. Parked agents leave the list for the `Parked` row at its bottom (always there, `Parked 0` when empty); click it to show or hide them. They stay there until you move them back (the same button). The `Parked` row shows the most urgent state inside, and turns red when a parked agent needs you.
 - Keeps the shipped list's features: pins, sub-agent (helper) trees, "Grouped by space" sort, and the narrow icon rail.
@@ -44,10 +44,11 @@ On by default on macOS; turn it off in Settings. A `Usage` block under `Parked` 
 - Signed in with an API key, or Codex set to a relay (`model_provider`), an agent shows no plan limits; its row says so.
 - So far Codex, Antigravity and Claude Code through a CRS relay have been checked against real accounts. Claude Code with a plan login, sub2api, Grok and Kimi follow what their services answer today, but haven't been seen working yet.
 
-## Web server badge
+## Server badge
 
-Agents often start a web server to preview or check their work. When one does, its row gets a small teal globe after the project name, however many ports it opened. Hover it to see each port's address and the command that serves it, such as `127.0.0.1:5173  ·  python3 -m http.server 5173`.
+Agents often start a server, such as a preview page or a dev server. When a program under an agent's terminal listens on a TCP port, the agent's row gets a small teal globe after the project name, however many ports there are. Hover it to see one line per port: the address and the command that opened it.
 
+- It doesn't check what a port serves. A database, a debugger port (`node --inspect`), an MCP server or an `ssh -L` tunnel that the agent started gets the globe too; the command in the tooltip tells you which it is.
 - It works on any platform, for agents on this computer and on your other machines (through Herdr's own connection).
 - Every 10 seconds, while the window is on screen, it runs `ps` and `lsof` once on each machine with agents, and finds the programs under each agent's terminal that listen on a TCP port. The agent's own port (Antigravity has one) and a browser a tool drives don't count.
 - A server that detaches from the terminal (`nohup … &` in a subshell, a daemon) isn't found.
@@ -86,8 +87,8 @@ Mods run as trusted code, so here is what this one does:
 
 - The list makes no network requests. Only Usage goes online, and it is on by default (turn it off in Settings before the first check if you don't want this): the script asks `api.anthropic.com`, `chatgpt.com`, `cli-chat-proxy.grok.com` and `api.kimi.com` for your plan limits, each with that agent's own login, and runs `agy usage --json` for Antigravity's. If Claude Code is set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`), it asks that relay instead, with the key from that file: its `/health` (and sub2api's `/setup/status` and `/v1/usage`), and every 15 minutes a 1-token message, which uses a little of that account's quota. The key goes only to the relay Claude Code already sends it to.
 - To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses. To park one it calls `hc label <terminal> agents-pro.parked=1`; moving it back removes that label.
-- For the web server badge (always on, any platform), the mod runs `/bin/sh -c 'ps …; lsof …; ps …'` through `exec`, every 10 seconds while the window shows, on each machine that has agents (remote ones through Herdr), and `hc get <terminal> --json` for each agent's process id. The last `ps` reads the command lines of the listening programs only, for the tooltip; they stay on your screen. Both only read. There is no switch for it.
-- With notifications, the global shortcut and Usage off, the list runs only the web server badge's `ps` and `lsof` and `hc get`, and writes only its own `localStorage` (state-change times, folded helpers, pending pins, whether the Parked folder and the Usage block are open).
+- For the server badge (always on, any platform), the mod runs `/bin/sh -c 'ps …; lsof …; ps …'` through `exec`, every 10 seconds while the window shows, on each machine that has agents (remote ones through Herdr), and `hc get <terminal> --json` for each agent's process id. The last `ps` reads the command lines of the listening programs only, for the tooltip; they stay on your screen. Both only read. There is no switch for it.
+- With notifications, the global shortcut and Usage off, the list runs only the server badge's `ps` and `lsof` and `hc get`, and writes only its own `localStorage` (state-change times, folded helpers, pending pins, whether the Parked folder and the Usage block are open).
 - Notifications and the global shortcut are off until you turn them on; Usage is on until you turn it off. On macOS, while any of them is on, the mod runs `helper/helper.js` (so, by default, as soon as the list first shows), a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). For the script, the mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, brings Herdr forward, and runs Herdr's own CLI. For Usage it also reads the agents' logins: `~/.codex/auth.json`, `~/.grok/auth.json`, `~/.kimi-code/` or `~/.kimi/credentials/kimi-code.json`, and Claude Code's Keychain item (through `/usr/bin/security`) or `~/.claude/.credentials.json`; and, for relays, the `env` of `~/.claude/settings.json` and the top of `~/.codex/config.toml`. It never writes them. For Antigravity it runs `agy usage --json` (with auto-update off for that run). It exits when all three are off or Herdr quits. It needs no Accessibility permission.
 - As your layout's toast mod, it draws Herdr's notices the way the shipped `toast` mod does. It hides only an agent's own notice, and only while notification cards are on and the script runs; to check that the script runs, it uses `/bin/kill -0`.
 - It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`, Usage's last limits (`usage.json`) included.
@@ -109,7 +110,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 
 ## 中文
 
-不再错过等你处理的 agent。Agents Pro 是 [Herdr](https://herdr.dev) 桌面 App 的 mod。它把左侧栏的 Agents 列表改成收件箱，在列表下面显示套餐额度，并标出开了网页服务的 agent。在 macOS 上，你在别的 App 里时，它也能叫你回来。
+不再错过等你处理的 agent。Agents Pro 是 [Herdr](https://herdr.dev) 桌面 App 的 mod。它把左侧栏的 Agents 列表改成收件箱，在列表下面显示套餐额度，并标出开了服务的 agent。在 macOS 上，你在别的 App 里时，它也能叫你回来。
 
 ## 列表
 
@@ -135,7 +136,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 - **每一行都容易看懂**，从左到右依次是：
   - 状态标记：等你处理时是呼吸的圆环，运行中是转动的像素圈，完成时是对勾。
   - 品牌色底块上的 agent 图标。
-  - 空间名。远程 agent 的空间名后面还有一个机器名徽标。
+  - 空间名。远程 agent 的空间名后面还有一个机器名徽标；agent 开了服务时，再跟一个青色的小地球。
   - 会话标题。
   - 停留在当前状态的时长。
 - **Herdr 认得的 agent 都支持**：图标直接取自 Herdr 自带的程序表。Herdr 以后新增 agent，图标会自动出现，不用更新这个 mod。有 16 种 agent 配了品牌色。标志只有黑白的品牌，以及 Herdr 新增的 agent，用中性底块。
@@ -175,10 +176,11 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 - 用 API key 登录的 agent，以及走中转（设了 `model_provider`）的 Codex，不显示套餐额度，这一组会说明。
 - 目前 Codex、Antigravity、走 CRS 中转的 Claude Code 用真实账号验证过。用订阅登录的 Claude Code、sub2api、Grok、Kimi 按各家服务现在的返回格式实现，还没有见过成功返回。
 
-## 网页服务徽标
+## 服务徽标
 
-agent 经常会开一个网页服务，用来预览或检查结果。开了服务的 agent，项目名后面会多一个青色的小地球图标。不管开了几个端口，都只显示这一个图标。鼠标悬停时，每个端口一行，列出地址和启动它的命令，例如 `127.0.0.1:5173  ·  python3 -m http.server 5173`。
+agent 经常会开一个服务，比如预览页面或开发服务器。agent 终端下面有程序在监听 TCP 端口时，这个 agent 的项目名后面会多一个青色的小地球图标。不管开了几个端口，都只显示这一个图标。鼠标悬停时，每个端口一行，列出地址和打开这个端口的命令。
 
+- 它不检查端口上跑的是什么。agent 起的数据库、调试端口（`node --inspect`）、MCP 服务器或 `ssh -L` 转发，也会显示地球；看悬停提示里的命令就知道是哪一种。
 - 所有平台都能用。这台电脑上的 agent 和你其他机器上的 agent 都会检测（远程机器通过 Herdr 自己的连接）。
 - 窗口显示在屏幕上时，每 10 秒在每台有 agent 的机器上运行一次 `ps` 和 `lsof`，找出每个 agent 终端下面在监听 TCP 端口的程序。agent 程序自己的端口（Antigravity 有一个）和工具控制的浏览器不算。
 - 脱离了终端的服务（例如在子 shell 里 `nohup … &`，或者守护进程）检测不到。
@@ -220,8 +222,8 @@ Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 
 - 列表本身不联网。只有 Usage 会让脚本联网，而 Usage 默认开启。不想联网的话，在第一次查询之前到设置里关掉它。联网时：它向 `api.anthropic.com`、`chatgpt.com`、`cli-chat-proxy.grok.com`、`api.kimi.com` 查询套餐额度，每家用该 agent 自己的登录信息；Antigravity 的额度通过运行 `agy usage --json` 获取。Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`），脚本改为询问那台中转，用该文件里的 key：请求它的 `/health`（sub2api 还有 `/setup/status` 和 `/v1/usage`），并每 15 分钟发一条 1 token 的消息，这会用掉那个账号的一点额度。key 只发给 Claude Code 本来就在用的那台中转。
 - 置顶 agent 时，它调用 `hc label <terminal> herdr.pinned=1`。Herdr 自带的置顶功能用的也是这个标签。把 agent 收进 Parked 时，它调用 `hc label <terminal> agents-pro.parked=1`；移回列表时删掉这个标签。
-- 为了网页服务徽标（一直开启，所有平台），mod 通过 `exec` 运行 `/bin/sh -c 'ps …; lsof …; ps …'`：窗口显示时每 10 秒一次，在每台有 agent 的机器上运行（远程机器通过 Herdr）。它还用 `hc get <terminal> --json` 取得每个 agent 的进程号。最后那次 `ps` 只读取在监听端口的程序的命令行，用于悬停提示，只显示在你的屏幕上。这些都只读。它没有开关。
-- 通知、全局快捷键和 Usage 都关掉时，列表只运行网页服务徽标的 `ps`、`lsof` 和 `hc get`，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择、还没生效的置顶，以及 Parked 文件夹和 Usage 块是否展开。
+- 为了服务徽标（一直开启，所有平台），mod 通过 `exec` 运行 `/bin/sh -c 'ps …; lsof …; ps …'`：窗口显示时每 10 秒一次，在每台有 agent 的机器上运行（远程机器通过 Herdr）。它还用 `hc get <terminal> --json` 取得每个 agent 的进程号。最后那次 `ps` 只读取在监听端口的程序的命令行，用于悬停提示，只显示在你的屏幕上。这些都只读。它没有开关。
+- 通知、全局快捷键和 Usage 都关掉时，列表只运行服务徽标的 `ps`、`lsof` 和 `hc get`，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择、还没生效的置顶，以及 Parked 文件夹和 Usage 块是否展开。
 - 通知和全局快捷键默认关闭，Usage 默认开启。在 macOS 上，只要有一项开着，mod 就会用系统自带的 `osascript` 在后台运行本文件夹里的脚本 `helper/helper.js`。不用下载，也不用编译。
   - 对这个脚本，mod 只在启动和停止它时用 `exec`，用到 `/bin/sh`、`/bin/kill`、`/bin/sleep`。
   - 脚本负责画卡片、监听那一个快捷键、把 Herdr 切到前台，并运行 Herdr 自带的命令行。
