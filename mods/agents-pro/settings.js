@@ -1,8 +1,18 @@
 // agents-pro/settings.js: the Settings dialog behind the gear in the Agents header.
-// Turns notification cards and the global shortcut on or off, and records the shortcuts: the global one
+// Turns notification cards, the global shortcut and Usage on or off, and records the shortcuts: the global one
 // (any app) and the two in-app ones (Herdr in front), each group marked with where it works.
-// Updated: 2026-12-13 16:06
-// Version: 2.1
+// Updated: 2026-12-17 18:18
+// Version: 3.8
+// 3.8: the note at the bottom is one short sentence.
+// 3.7: no "Web servers" group: the badge is always on; the note at the bottom no longer mentions it.
+// 3.6: shorter "Web servers" text, so it stays on two lines in the dialog.
+// 3.5: the "Web servers" text: the badge shows no port; its tooltip has the ports and commands.
+// 3.4: a "Web servers" group with its own switch (on by default): the badge for agents' servers; the note
+//      at the bottom says how they are found (ps and lsof, here and on other machines through Herdr).
+// 3.3: the Usage text and the note at the bottom mention relays (checked every 15 minutes).
+// 3.2: the Usage text names Antigravity instead of Gemini.
+// 3.1: a "Usage" group with its own switch (off by default): plan limits under the Agents list. The
+//      note at the bottom says the helper goes online for it, and only for it.
 // 2.1: while the layout doesn't use this mod for Herdr's notices, the Notifications group says how
 //      (toastHint): otherwise Herdr shows its own notice in its window next to each card.
 // 1.11: Esc while recording only cancels it; Herdr's own Esc binding used to close the whole dialog.
@@ -265,7 +275,7 @@ export class Settings {
 
   // What went wrong, in the person's terms; null when all is well.
   problem() {
-    if (!supported()) return "Notification cards and the global shortcut work on macOS only, for now.";
+    if (!supported()) return "Notification cards, the global shortcut and Usage work on macOS only, for now.";
     const r = this.result;
     if (r?.reason === "error") return `Couldn't start the background script. ${r.detail ?? ""}`.trim();
     return null;
@@ -307,8 +317,11 @@ export class Settings {
         "While Herdr is in front, select the agent above or below the current one in the Agents list. Saved in Herdr's keys.json.",
         null,
         v_flex().gap(6).children(APP_SHORTCUTS.map(name => this.appRow(t, p, name)))))
+      .child(this.section(t, "Usage", null,
+        "Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi under the list, checked about once a minute (through a relay, every 15).",
+        this.toggle(t, "agents-pro-usage", p.usage, () => setPref("usage", !p.usage))))
       .when(Boolean(problem), el => el.child(div().text_size(12).line_height("17px").text_color(t.blocked ?? "#E63946").child(problem)))
       .child(div().text_size(11.5).line_height("16px").text_color(t.dim)
-        .child("Notifications or the global shortcut run a small script from this mod (helper/helper.js) in the background with macOS's own osascript. Nothing to install; it never goes online. Changing a Herdr shortcut rewrites only its own line in keys.json."));
+        .child("Only Usage goes online. It uses each agent's own login and never changes it."));
   }
 }

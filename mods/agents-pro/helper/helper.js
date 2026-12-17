@@ -1,10 +1,30 @@
 // agents-pro/helper/helper.js: the macOS side of Agents Pro's notifications and global shortcuts.
 // Runs under macOS's own JavaScript for Automation: /usr/bin/osascript -l JavaScript helper.js --dir <data dir> --template <card.html> [--herdr-pid <pid>]
 // Draws a card over every app when the mod drops one in <dir>/inbox, and listens for the system-wide
-// shortcut that brings Herdr forward on the top agent. Started only when the person turns on
-// notifications or that shortcut. Nothing to build or install. No network; it only reads and writes <dir> and runs Herdr's own CLI.
-// Updated: 2026-12-12 23:14
-// Version: 2.7
+// shortcut that brings Herdr forward on the top agent, and fetches the agents' plan limits for the Usage
+// block. Started only when the person turns on notifications, that shortcut or Usage. Nothing to build or
+// install. It writes only <dir> and runs Herdr's own CLI; with Usage on it also reads the agents' own
+// logins (read only, never renewed) and asks their services, runs /usr/bin/security for Claude's, and
+// runs `agy usage --json` for Antigravity's. When Claude Code goes through a relay, it asks that relay instead.
+// Updated: 2026-12-17 16:52
+// Version: 3.5
+// 3.5: usage.json is a cache. It stays when Usage goes off or the helper exits, and turning Usage on picks
+//      it up: each agent waits out its own pace from the cached check instead of being asked again at once
+//      (a relay is not sent a message on every switch), and the list can show the cached limits at once.
+// 3.4: model limits. A plan login's Claude also shows its per-model weekly limits (limits[] weekly_scoped,
+//      named by the service, such as Fable; seven_day_opus / seven_day_sonnet); through a relay, the one
+//      per-model scope is named Fable (the headers give only an id). Kimi reads its ratio pools (usages:
+//      limit_5h, limit_7d, limit_month_total) before the older counts, so new plans show 5h and Month, not Week.
+// 3.3: relays. Claude Code set to a relay (ANTHROPIC_BASE_URL in ~/.claude/settings.json) gets its limits
+//      from the headers of a 1-token message sent to that relay every 15 minutes with the same key; CRS and
+//      sub2api are named (sub2api's /v1/usage when no headers come back). Codex set to a relay shows a note
+//      instead of the limits of a ChatGPT login it doesn't use. usage.json gives each agent's pace (every).
+// 3.2: Antigravity instead of Gemini (Gemini CLI sign-in ended for personal accounts); a command run for
+//      Usage gets empty stdin, its own environment and working folder, and a time limit.
+// 3.1: Usage. With "usage": true in config.json, it asks Claude Code, Codex, Antigravity, Grok and Kimi for
+//      the plan limits of the login each one keeps on this Mac (about once a minute; Claude and Antigravity
+//      every 2 minutes) and writes them to usage.json; a usage-refresh file asks for them now. Antigravity's
+//      come from its own CLI (agy usage --json), the interface Google supports; the others from their services.
 // 2.7: follows one Herdr, the one whose pid the mod passes (--herdr-pid): with two Herdr apps open, the
 //      first one macOS listed came forward, and either one quitting stopped the helper.
 // 2.6: Herdr comes forward with NSRunningApplication.activateWithOptions (`open -b` returned 0 but left
@@ -21,11 +41,16 @@
 // 2.1: rewritten from Swift (helper/main.swift 1.2) to JXA, so no compiler is needed; the capsule card
 //      (card.html, 360×54) slides in from the right; the brand color comes from the icon's own fill.
 //
-// config.json: { "cards": true, "hotkeys": { "top": "ctrl-alt-o" } | null }
+// config.json: { "cards": true, "hotkeys": { "top": "ctrl-alt-o" } | null, "usage": true }
 //              (polled twice a second; a missing or empty one is off)
 // inbox/*.json: { "state": "wait"|"done", "project", "meta", "summary", "icon": "/abs/file.svg"|null,
 //                 "action": { "name": "agent.focus", "args": { "terminal": ... } } | null }
-// status.json (written here): { pid, version, herdrPid, cards, hotkeys: { top: { keys, state: "ok"|"taken"|"unsupported" } } }
+// status.json (written here): { pid, version, herdrPid, cards, usage, hotkeys: { top: { keys, state: "ok"|"taken"|"unsupported" } } }
+// usage.json (written here): { updated, providers: { <id>: { found, plan, windows: [{ label, used, resetsAt, group? }],
+//              at, checked, note, error, every } } }: id is claude, codex, antigravity, grok or kimi; used is 0..100;
+//              times are ms since 1970; at is the last answer that carried limits; every is the seconds between
+//              checks. Kept while Usage is off, as the cache the next turn-on starts from.
+// usage-refresh (written by the mod): fetch every agent's limits now, within each one's shortest gap.
 // card.html: {{state}} {{label}} {{brand}} {{icon}} {{project}} {{meta}} {{summary}} {{duration}};
 //            <meta name="pm-size" content="360x54"> sets the card size. Re-read for every card.
 //
@@ -41,6 +66,8 @@
 // number in JS, so its address is read from NSValue's description to match the event's data1; nor do
 // two wrappers of one window compare equal, so a click finds its card by windowNumber; and bridged
 // numbers (an event's type, a window's number) may arrive as strings, so compare them with Number().
+// Off-thread callbacks again: NSURLSession and NSFileHandle's background reads are safe only because
+// they deliver on NSOperationQueue.mainQueue (the session's delegate queue; the notification's queue).
 
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
@@ -50,7 +77,7 @@ ObjC.bindFunction('open', ['int', ['char *', 'int']]);
 ObjC.bindFunction('flock', ['int', ['int', 'int']]);
 ObjC.bindFunction('getpid', ['int', []]);
 
-const VERSION = "2.7";
+const VERSION = "3.5";
 const HERDR_BUNDLE = 'dev.herdr.app';
 const MAX_CARDS = 3, GAP = 8, MARGIN = 14, DURATION = 8;
 const SLIDE_IN = 0.28, SLIDE_OUT = 0.22, SHIFT = 0.2, CLOSE_ZONE = 44;
@@ -115,7 +142,7 @@ let cardsOn = false, lastConfig;
 function writeStatus() {
   const keys = {};
   for (const [name, h] of Object.entries(hotkeys)) keys[name] = { keys: h.spec, state: h.state };
-  writeText(`${dataDir}/status.json`, JSON.stringify({ pid: $.getpid(), version: VERSION, herdrPid, cards: cardsOn, hotkeys: keys }));
+  writeText(`${dataDir}/status.json`, JSON.stringify({ pid: $.getpid(), version: VERSION, herdrPid, cards: cardsOn, usage: usageOn, hotkeys: keys }));
 }
 
 function loadConfig() {
@@ -129,10 +156,12 @@ function loadConfig() {
   if (c.hotkeys && typeof c.hotkeys === 'object') {
     for (const name of Object.keys(ACTIONS)) if (typeof c.hotkeys[name] === 'string' && c.hotkeys[name]) wanted[name] = c.hotkeys[name];
   }
-  if (!cards && !Object.keys(wanted).length) quit('both features off, helper exits');
+  const use = c.usage === true;
+  if (!cards && !Object.keys(wanted).length && !use) quit('all features off, helper exits');
   if (cards !== cardsOn) log(`cards ${cards ? 'on' : 'off'}`);
   cardsOn = cards;
   setHotkeys(wanted);
+  setUsage(use);
   writeStatus();
 }
 
@@ -388,6 +417,460 @@ function setHotkeys(wanted) {
   }
 }
 
+// MARK: usage (plan limits; only while Usage is on)
+
+// Each agent's login is read where its own CLI keeps it, every time, and never written or renewed: renewing
+// would rotate tokens the CLI still holds. An expired login waits until the CLI renews it.
+// $HOME, as the agents' CLIs use it (NSHomeDirectory ignores it), else the account's home folder.
+const HOME = (() => {
+  const h = $.NSProcessInfo.processInfo.environment.objectForKey('HOME');
+  return h.isNil() || !h.js ? ObjC.unwrap($.NSHomeDirectory()) : h.js;
+})();
+// Seconds between fetches, and the shortest gap a "refresh now" may leave. Claude's endpoint rate-limits.
+// agy takes about 9 s a run, so Antigravity is asked every 2 minutes too.
+const USAGE_EVERY = { claude: 120, codex: 60, antigravity: 120, grok: 60, kimi: 60 };
+const USAGE_GAP = { claude: 60, codex: 15, antigravity: 30, grok: 15, kimi: 15 };
+const CLI = { claude: 'Claude Code', codex: 'codex', antigravity: 'agy', grok: 'grok', kimi: 'kimi' };
+let usageOn = false, usageSession = null, lastUsage = null;
+const usage = {}; // id -> { found, plan, windows, at, checked, note, error, busy, started, next, last, backoff }
+
+function readJSON(p) {
+  const t = readText(p);
+  if (t === null) return null;
+  try { return JSON.parse(t); } catch (e) { return null; }
+}
+const exists = p => fm.fileExistsAtPath($(p));
+const num = v => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Number(v));
+// A time as ms since 1970, from ISO text (nanoseconds allowed), seconds, ms, or { seconds }.
+function toMs(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'object') return toMs(v.seconds ?? null);
+  if (typeof v === 'number') return v > 1e12 ? v : v * 1000;
+  if (/^\d+(\.\d+)?$/.test(String(v))) return toMs(Number(v));
+  const t = Date.parse(String(v).replace(/(\.\d{3})\d+/, '$1'));
+  return isNaN(t) ? null : t;
+}
+// A window's length in seconds -> its label.
+function span(sec) {
+  const s = num(sec);
+  if (!s) return 'Limit';
+  const h = s / 3600;
+  if (Math.abs(h - 24 * 7) < 12) return 'Week';
+  if (Math.abs(h - 24) < 1) return 'Day';
+  if (h >= 27 * 24 && h <= 32 * 24) return 'Month';
+  return h >= 1 ? `${Math.round(h)}h` : `${Math.round(s / 60)}m`;
+}
+
+// One HTTPS request; done(status, json, headers) runs on the main thread (status 0: no answer; headers
+// with lowercase names).
+function http(method, url, headers, body, done) {
+  if (!usageSession) {
+    const cfg = $.NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    cfg.timeoutIntervalForRequest = 20;
+    usageSession = $.NSURLSession.sessionWithConfigurationDelegateDelegateQueue(cfg, $(), $.NSOperationQueue.mainQueue);
+  }
+  const req = $.NSMutableURLRequest.requestWithURL($.NSURL.URLWithString($(url)));
+  req.HTTPMethod = $(method);
+  for (const [k, v] of Object.entries(headers)) req.setValueForHTTPHeaderField($(String(v)), $(k));
+  if (body !== null) req.HTTPBody = $(JSON.stringify(body)).dataUsingEncoding($.NSUTF8StringEncoding);
+  usageSession.dataTaskWithRequestCompletionHandler(req, guarded('http', (data, resp, err) => {
+    const status = resp.isNil() ? 0 : Number(resp.statusCode);
+    let json = null;
+    if (!data.isNil() && Number(data.length) > 0) {
+      const s = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
+      if (!s.isNil()) try { json = JSON.parse(s.js); } catch (e) {}
+    }
+    const head = {};
+    if (!resp.isNil()) {
+      const all = ObjC.deepUnwrap(resp.allHeaderFields) ?? {};
+      for (const [k, v] of Object.entries(all)) head[k.toLowerCase()] = String(v);
+    }
+    done(status, json, head);
+  })).resume;
+}
+
+// Runs a command and hands its output to done(text) on the main thread, without waiting for it here.
+// opts: { env (added to this process's), cwd, timeout (s; usageTick stops it after that) }. stdin is empty.
+const capturing = []; // { task, until }
+function capture(path, args, done, opts = {}) {
+  const task = $.NSTask.alloc.init;
+  task.executableURL = $.NSURL.fileURLWithPath($(path));
+  task.arguments = $(args);
+  task.standardInput = $.NSFileHandle.fileHandleWithNullDevice;
+  if (opts.cwd) task.currentDirectoryURL = $.NSURL.fileURLWithPath($(opts.cwd));
+  if (opts.env) {
+    const env = $.NSMutableDictionary.dictionaryWithDictionary($.NSProcessInfo.processInfo.environment);
+    for (const [k, v] of Object.entries(opts.env)) env.setObjectForKey($(v), $(k));
+    task.environment = env;
+  }
+  const pipe = $.NSPipe.pipe;
+  task.standardOutput = pipe;
+  task.standardError = $.NSFileHandle.fileHandleWithNullDevice;
+  const fh = pipe.fileHandleForReading, center = $.NSNotificationCenter.defaultCenter;
+  let observer = null;
+  observer = center.addObserverForNameObjectQueueUsingBlock($.NSFileHandleReadToEndOfFileCompletionNotification, fh,
+    $.NSOperationQueue.mainQueue, guarded('capture', n => {
+      center.removeObserver(observer);
+      const data = n.userInfo.objectForKey($.NSFileHandleNotificationDataItem);
+      const s = data.isNil() ? $() : $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
+      done(s.isNil() ? '' : s.js);
+    }));
+  fh.readToEndOfFileInBackgroundAndNotify;
+  if (!task.launchAndReturnError(null)) { center.removeObserver(observer); done(''); return; }
+  capturing.push({ task, until: Date.now() + (opts.timeout ?? 30) * 1000 });
+}
+// Stops a command past its time (its output then ends, and done gets what came); forgets finished ones.
+function reapCaptures() {
+  for (let i = capturing.length - 1; i >= 0; i--) {
+    const c = capturing[i];
+    if (!c.task.running) { capturing.splice(i, 1); continue; }
+    if (Date.now() > c.until) { log('usage: a command ran too long, stopped'); c.task.terminate; }
+  }
+}
+// The agy CLI (Antigravity): $ANTIGRAVITY_CLI_PATH, else where its installer and Homebrew put it.
+function agyPath() {
+  const env = $.NSProcessInfo.processInfo.environment.objectForKey('ANTIGRAVITY_CLI_PATH');
+  const list = [env.isNil() ? null : env.js, `${HOME}/.local/bin/agy`, '/opt/homebrew/bin/agy', '/usr/local/bin/agy'];
+  return list.find(p => p && fm.isExecutableFileAtPath($(p))) ?? null;
+}
+
+// MARK: relays (Claude Code set to a relay in ~/.claude/settings.json)
+// Nothing on this Mac keeps the limits of a relayed login: Claude Code reads them from each reply's headers
+// and stores none. So the helper sends the relay one 1-token message, with the key Claude Code uses, every
+// 15 minutes, and reads the anthropic-ratelimit-unified-* headers that the relay passes on from Anthropic.
+const RELAY_EVERY = 900;
+const relayKinds = {}; // origin -> 'CRS' | 'sub2api' | null
+
+// Which relay software answers at origin: CRS's /health names itself; sub2api's says only "ok" and has /setup/status.
+function relayKind(origin, done) {
+  if (origin in relayKinds) return done(relayKinds[origin]);
+  const keep = k => { relayKinds[origin] = k; done(k); };
+  http('GET', `${origin}/health`, { Accept: 'application/json' }, null, (status, j) => {
+    if (status === 200 && j?.service === 'claude-relay-service') return keep('CRS');
+    if (status !== 200 || j?.status !== 'ok') return keep(null);
+    http('GET', `${origin}/setup/status`, { Accept: 'application/json' }, null, (s2, j2) => keep(s2 === 200 && j2?.data?.step ? 'sub2api' : null));
+  });
+}
+
+// Anthropic's limit headers -> windows: 5h, Week, Opus (7d_oi), then the per-model weekly scopes. A scope
+// comes as an id only; Max and Ultra have one, for Fable (Anthropic's help center), so a lone one is named
+// Fable and any more are "Model". A plan without a 5-hour limit (a verified Ultra) sends no 5h headers.
+function unifiedWindows(h) {
+  const names = { '5h': '5h', '7d': 'Week', '7d_oi': 'Opus' }, rank = { '5h': 0, '7d': 1, '7d_oi': 2 };
+  const pre = 'anthropic-ratelimit-unified-';
+  const windows = Object.keys(h)
+    .map(k => k.match(/^anthropic-ratelimit-unified-([^-]+)-utilization$/)?.[1])
+    .filter(Boolean)
+    .sort((a, b) => (rank[a] ?? 9) - (rank[b] ?? 9))
+    .map(s => ({ label: names[s] ?? s, used: num(h[`${pre}${s}-utilization`]) * 100, resetsAt: toMs(h[`${pre}${s}-reset`]) }));
+  let scopes = null;
+  try { scopes = JSON.parse(h[`${pre}usage-scopes`] ?? 'null'); } catch (e) {}
+  const scoped = [];
+  for (const group of Object.values(scopes ?? {})) {
+    for (const x of Object.values(group ?? {})) {
+      if (num(x?.utilization) !== null) scoped.push({ label: 'Model', used: num(x.utilization) * 100, resetsAt: toMs(x.resets_at) });
+    }
+  }
+  if (scoped.length === 1) scoped[0].label = 'Fable';
+  return windows.concat(scoped);
+}
+
+// sub2api's own /v1/usage: the key's limits (5h, 1d, 7d, total), else the subscription's, else the balance.
+function sub2apiUsage(origin, key, done) {
+  http('GET', `${origin}/v1/usage`, { Authorization: `Bearer ${key}`, Accept: 'application/json' }, null, (status, j) => {
+    if (status !== 200 || !j) return done({ status });
+    const share = (label, used, limit, resetsAt) => (num(limit) > 0 && num(used) !== null ? { label, used: (num(used) / num(limit)) * 100, resetsAt: toMs(resetsAt) } : null);
+    const names = { '5h': '5h', '1d': 'Day', '7d': 'Week' };
+    const windows = (j.rate_limits ?? []).map(r => share(names[r.window] ?? r.window, r.used, r.limit, r.reset_at));
+    if (j.quota) windows.push(share('Total', j.quota.used, j.quota.limit, null));
+    const s = j.subscription;
+    if (s) windows.push(share('Day', s.daily_usage_usd, s.daily_limit_usd, null), share('Week', s.weekly_usage_usd, s.weekly_limit_usd, null),
+      share('Month', s.monthly_usage_usd, s.monthly_limit_usd, null));
+    const list = windows.filter(Boolean);
+    const balance = num(j.balance);
+    done({ status: 200, plan: 'sub2api relay', windows: list,
+      note: list.length ? null : balance !== null ? `$${balance.toFixed(2)} left on the relay` : 'The relay shows no limits for this key' });
+  });
+}
+
+// One check through the relay: what it is (once), then the 1-token message and its headers.
+function relayUsage(c, done) {
+  const origin = c.relay.base.match(/^https?:\/\/[^/]+/i)?.[0];
+  if (!origin) return done({ status: -1, note: 'ANTHROPIC_BASE_URL is not a web address' });
+  relayKind(origin, kind => {
+    const auth = c.relay.bearer ? { Authorization: `Bearer ${c.token}` } : { 'x-api-key': c.token };
+    http('POST', `${c.relay.base}/v1/messages`, Object.assign(auth, {
+      'anthropic-version': '2023-06-01', 'content-type': 'application/json', Accept: 'application/json',
+      'User-Agent': 'claude-cli/2.1 (external, cli)',
+    }), { model: c.relay.model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }, (status, j, h) => {
+      const plan = kind ? `${kind} relay` : 'Relay';
+      const windows = unifiedWindows(h);
+      if (windows.length) return done({ status: 200, plan, windows });
+      if (kind === 'sub2api') return sub2apiUsage(origin, c.token, done);
+      if (status === 200) return done({ status: 200, plan, windows: [], note: 'The relay passes on no plan limits' });
+      if (status === 401 || status === 403) return done({ status, note: 'The relay rejected the key in ~/.claude/settings.json' });
+      if (status === 429 || status === 0) return done({ status });
+      done({ status, note: `The relay answered ${status}` });
+    });
+  });
+}
+
+// Per agent: where it lives (found when one of these folders exists), how to read its login
+// (creds(done) -> { token, expires?, ... } or { note }), and how to ask for its limits
+// (fetch(creds, done) -> { status, plan?, windows?, note? }).
+const PROVIDERS = {
+  claude: {
+    dirs: ['.claude'],
+    // A relay first: ANTHROPIC_BASE_URL (not Anthropic's) with ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY in
+    // ~/.claude/settings.json is what Claude Code then uses, plan login or not. Otherwise its plan login, in the
+    // Keychain ("Claude Code-credentials"), else in ~/.claude/.credentials.json.
+    creds(done) {
+      const env = readJSON(`${HOME}/.claude/settings.json`)?.env ?? {};
+      const base = String(env.ANTHROPIC_BASE_URL ?? '').trim().replace(/\/+$/, '');
+      if (base && !/^https:\/\/api\.anthropic\.com$/i.test(base)) {
+        const key = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
+        if (!key) return done({ note: 'Relay key not in ~/.claude/settings.json: no limits to show' });
+        const model = env.ANTHROPIC_DEFAULT_HAIKU_MODEL || env.ANTHROPIC_SMALL_FAST_MODEL || 'claude-haiku-5-5';
+        return done({ token: key, relay: { base, bearer: Boolean(env.ANTHROPIC_AUTH_TOKEN), model }, every: RELAY_EVERY });
+      }
+      capture('/usr/bin/security', ['find-generic-password', '-s', 'Claude Code-credentials', '-w'], text => {
+        let o = null;
+        try { o = JSON.parse(text.trim()).claudeAiOauth ?? null; } catch (e) {}
+        if (!o?.accessToken) o = readJSON(`${HOME}/.claude/.credentials.json`)?.claudeAiOauth ?? null;
+        done(o?.accessToken ? { token: o.accessToken, expires: toMs(o.expiresAt), plan: o.subscriptionType ?? null }
+          : { note: 'No Claude plan login (API key)' });
+      });
+    },
+    fetch(c, done) {
+      if (c.relay) return relayUsage(c, done);
+      http('GET', 'https://api.anthropic.com/api/oauth/usage', {
+        Authorization: `Bearer ${c.token}`, 'anthropic-beta': 'oauth-2025-04-20', Accept: 'application/json', 'User-Agent': 'claude-code/2.1',
+      }, null, (status, j) => {
+        if (status !== 200 || !j) return done({ status });
+        const w = (label, x) => (x && num(x.utilization) !== null ? { label, used: num(x.utilization), resetsAt: toMs(x.resets_at) } : null);
+        // A plan without a 5-hour limit (a verified Ultra) has five_hour null. Per-model weekly limits come in
+        // limits[] ({ kind: "weekly_scoped", percent, resets_at, scope: { model: { display_name } } }); the
+        // older seven_day_opus / seven_day_sonnet, when set.
+        const scoped = (Array.isArray(j.limits) ? j.limits : [])
+          .filter(l => l?.kind === 'weekly_scoped' && num(l.percent) !== null)
+          .map(l => ({ label: String(l.scope?.model?.display_name ?? 'Model'), used: num(l.percent), resetsAt: toMs(l.resets_at) }));
+        done({ status, plan: c.plan, windows: [w('5h', j.five_hour), w('Week', j.seven_day),
+          w('Opus', j.seven_day_opus), w('Sonnet', j.seven_day_sonnet), ...scoped].filter(Boolean) });
+      });
+    },
+  },
+  codex: {
+    dirs: ['.codex'],
+    // A model_provider other than OpenAI's (top of ~/.codex/config.toml) means a relay: the ChatGPT login
+    // still in auth.json is then not the one in use, so its limits would mislead.
+    creds(done) {
+      const toml = (readText(`${HOME}/.codex/config.toml`) ?? '').split(/^\s*\[/m)[0];
+      const provider = toml.match(/^\s*model_provider\s*=\s*["']([^"']+)["']/m)?.[1];
+      if (provider && provider !== 'openai') return done({ note: 'Uses a relay (model_provider): limits not shown yet' });
+      const a = readJSON(`${HOME}/.codex/auth.json`);
+      const t = a?.tokens;
+      done(t?.access_token ? { token: t.access_token, account: t.account_id ?? null }
+        : { note: a?.OPENAI_API_KEY ? 'API key login: no plan limits' : 'Not signed in. Run codex to sign in.' });
+    },
+    fetch(c, done) {
+      const h = { Authorization: `Bearer ${c.token}`, Accept: 'application/json' };
+      if (c.account) h['ChatGPT-Account-Id'] = c.account;
+      http('GET', 'https://chatgpt.com/backend-api/wham/usage', h, null, (status, j) => {
+        if (status !== 200 || !j) return done({ status });
+        const rl = j.rate_limit ?? {};
+        const w = x => (x && num(x.used_percent) !== null ? {
+          label: span(x.limit_window_seconds), used: num(x.used_percent),
+          resetsAt: toMs(x.reset_at) ?? (num(x.reset_after_seconds) !== null ? Date.now() + num(x.reset_after_seconds) * 1000 : null),
+        } : null);
+        done({ status, plan: j.plan_type ?? null, windows: [w(rl.primary_window), w(rl.secondary_window)].filter(Boolean) });
+      });
+    },
+  },
+  antigravity: {
+    // Found when the agy CLI is. Google's terms allow its supported interfaces, not third-party use of its
+    // login, so the limits come from `agy usage --json` (agy 1.5.22 or later), run with agy's own sign-in.
+    found: () => agyPath() !== null,
+    creds(done) { done({ token: 'agy', path: agyPath() }); },
+    fetch(c, done) {
+      capture(c.path, ['usage', '--json'], text => {
+        let j = null;
+        try { j = JSON.parse(text); } catch (e) {}
+        const groups = j?.command?.data?.groups ?? j?.groups;
+        if (!Array.isArray(groups)) {
+          return done({ status: -1, note: text.trim() ? 'agy gave no usage. Update agy, or run it to sign in.' : 'agy gave no answer. Run agy to sign in.' });
+        }
+        // Per group ("Gemini Models", "Claude and GPT models"): its 5h and weekly buckets.
+        const windows = [];
+        for (const g of groups) {
+          const group = String(g.name ?? '').replace(/\s+models?$/i, '') || null;
+          for (const b of g.buckets ?? []) {
+            const left = num(b.remaining_fraction ?? b.remainingFraction);
+            if (left === null) continue;
+            const w = String(b.window ?? '').toLowerCase();
+            const label = w === 'weekly' ? 'Week' : w === 'daily' ? 'Day' : w === 'monthly' ? 'Month' : w || 'Limit';
+            windows.push({ group, label, used: Math.max(0, Math.min(100, (1 - left) * 100)), resetsAt: toMs(b.reset_time ?? b.resetTime) });
+          }
+        }
+        // Shortest window first inside each group, as the other agents show them.
+        const rank = { '5h': 0, Day: 1, Week: 2, Month: 3 };
+        windows.sort((a, b) => (a.group === b.group ? (rank[a.label] ?? 9) - (rank[b.label] ?? 9) : 0));
+        done({ status: 200, plan: null, windows });
+      }, { env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, cwd: dataDir, timeout: 90 });
+    },
+  },
+  grok: {
+    dirs: ['.grok'],
+    // auth.json: one entry per sign-in, keyed by its issuer; the SuperGrok one first.
+    creds(done) {
+      const a = readJSON(`${HOME}/.grok/auth.json`) ?? {};
+      const keys = Object.keys(a);
+      const k = keys.find(x => x.startsWith('https://auth.x.ai')) ?? keys.find(x => x.startsWith('https://accounts.x.ai'));
+      const e = k ? a[k] : null;
+      done(e?.key ? { token: e.key, expires: toMs(e.expires_at) } : { note: 'Not signed in. Run grok login.' });
+    },
+    fetch(c, done) {
+      http('GET', 'https://cli-chat-proxy.grok.com/v1/billing?format=credits', {
+        Authorization: `Bearer ${c.token}`, 'x-xai-token-auth': 'xai-grok-cli', Accept: 'application/json',
+      }, null, (status, j) => {
+        if (status !== 200 || !j) return done({ status });
+        const cfg = j.config ?? j;
+        let used = num(cfg.creditUsagePercent);
+        const spent = num(cfg.onDemandUsed?.val ?? cfg.onDemandUsed), cap = num(cfg.onDemandCap?.val ?? cfg.onDemandCap);
+        if (used === null && spent !== null && cap) used = (spent / cap) * 100;
+        const end = toMs(cfg.currentPeriod?.end ?? cfg.billingPeriodEnd), start = toMs(cfg.currentPeriod?.start ?? cfg.billingPeriodStart);
+        const label = start && end && end > start ? span((end - start) / 1000) : 'Credits';
+        done({ status, plan: j.subscription_tier ?? cfg.subscriptionTier ?? null,
+          windows: used === null ? [] : [{ label, used, resetsAt: end }], note: used === null ? 'Grok reports no usage yet' : null });
+      });
+    },
+  },
+  kimi: {
+    dirs: ['.kimi', '.kimi-code'],
+    // The Kimi Code CLI's login; its access token is short-lived and the CLI renews it.
+    creds(done) {
+      const o = [`${HOME}/.kimi-code/credentials/kimi-code.json`, `${HOME}/.kimi/credentials/kimi-code.json`].map(readJSON).find(x => x?.access_token);
+      done(o ? { token: o.access_token, expires: toMs(o.expires_at) } : { note: 'Not signed in. Run kimi, then /login.' });
+    },
+    fetch(c, done) {
+      http('GET', 'https://api.kimi.com/coding/v1/usages', { Authorization: `Bearer ${c.token}`, Accept: 'application/json' }, null, (status, j) => {
+        if (status !== 200 || !j) return done({ status });
+        const unit = { TIME_UNIT_MINUTE: 60, TIME_UNIT_HOUR: 3600, TIME_UNIT_DAY: 86400 };
+        const row = (label, d) => {
+          const limit = num(d?.limit), left = num(d?.remaining);
+          const used = num(d?.used) ?? (limit !== null && left !== null ? limit - left : null);
+          return limit && used !== null ? { label, used: (used / limit) * 100, resetsAt: toMs(d.resetTime ?? d.reset_at) } : null;
+        };
+        // Ratio pools first (usages: limit_5h, limit_7d, limit_month_total, each { used_ratio, reset_time }):
+        // new plans have 5h and the monthly pool, no week; older plans add the week. Then the older counts
+        // (limits[] windows, and usage = the week) for any window the pools don't give.
+        const pools = j.usages && !Array.isArray(j.usages) ? j.usages : {};
+        const ratio = (label, x) => (num(x?.used_ratio) !== null ? { label, used: num(x.used_ratio) * 100, resetsAt: toMs(x.reset_time ?? x.resetTime) } : null);
+        const windows = [ratio('5h', pools.limit_5h), ratio('Week', pools.limit_7d), ratio('Month', pools.limit_month_total)].filter(Boolean);
+        const older = (j.limits ?? []).map(l => {
+          const w = l.window ?? l;
+          return row(span(num(w.duration) * (unit[w.timeUnit] ?? 1)), l.detail ?? l);
+        });
+        older.push(row('Week', j.usage));
+        for (const w of older) if (w && !windows.some(x => x.label === w.label)) windows.push(w);
+        const rank = { '5h': 0, Day: 1, Week: 2, Month: 3 };
+        windows.sort((a, b) => (rank[a.label] ?? 9) - (rank[b.label] ?? 9));
+        const level = String(j.user?.membership?.level ?? '').replace(/^LEVEL_/i, '').replace(/_/g, ' ').toLowerCase();
+        done({ status, plan: level || null, windows });
+      });
+    },
+  },
+};
+
+function setUsage(on) {
+  if (on === usageOn) return;
+  usageOn = on;
+  log(`usage ${on ? 'on' : 'off'}`);
+  if (on) { for (const id of Object.keys(PROVIDERS)) usage[id] = fromCache(id); lastUsage = null; usageTick(); }
+  else { for (const id of Object.keys(usage)) delete usage[id]; } // usage.json stays, as the cache
+}
+
+// An agent's state from the last usage.json: its limits, and its next check one pace after the cached one,
+// so switching Usage off and on (or restarting Herdr) doesn't ask every service again at once.
+function fromCache(id) {
+  const c = (readJSON(`${dataDir}/usage.json`)?.providers ?? {})[id];
+  if (!c || typeof c !== 'object') return { next: 0 };
+  const checked = num(c.checked), every = num(c.every) ?? USAGE_EVERY[id];
+  return { found: !!c.found, plan: c.plan ?? null, windows: Array.isArray(c.windows) ? c.windows : [], at: num(c.at),
+    checked, note: c.note ?? null, error: !!c.error, every, last: checked ?? 0,
+    next: checked && checked <= Date.now() ? checked + every * 1000 : 0 };
+}
+
+// What an answer without limits means, in the person's terms.
+function failure(id, status) {
+  if (status === 401 || status === 403) return `Login rejected. Run ${CLI[id]} to sign in again.`;
+  if (status === 429) return 'Rate limited, trying again later';
+  if (status === 0) return 'No answer (offline?)';
+  return `The service answered ${status}`;
+}
+
+function fetchUsage(id) {
+  const p = PROVIDERS[id], st = usage[id], now = Date.now();
+  st.busy = true; st.started = now; st.last = now;
+  const finish = (fields, wait) => {
+    if (usage[id] !== st) return; // Usage went off meanwhile
+    Object.assign(st, fields, { busy: false, checked: Date.now() });
+    st.next = Date.now() + wait * 1000;
+    writeUsage();
+  };
+  p.creds(guarded(`usage ${id} login`, c => {
+    if (usage[id] !== st) return;
+    // A login may set its own pace (a relay: every 15 minutes); the UI reads it to judge staleness.
+    const every = c.every ?? USAGE_EVERY[id];
+    st.every = every;
+    if (!c.token) return finish({ note: c.note, error: false, windows: [], at: null, plan: null }, every);
+    if (c.expires && c.expires < Date.now() + 30000) {
+      return finish({ note: `Login expired. Open ${CLI[id]} to renew it.`, error: true }, every);
+    }
+    p.fetch(c, guarded(`usage ${id}`, r => {
+      if (r.status === 200 && r.windows) {
+        st.backoff = 0;
+        return finish({ windows: r.windows, plan: r.plan ?? st.plan ?? null, at: Date.now(), note: r.note ?? null, error: false }, every);
+      }
+      log(`usage ${id}: ${r.status}`);
+      if (r.note) return finish({ note: r.note, error: true }, every);
+      // A 429 waits longer each time (5, 10, 20, 30 minutes); other failures retry at the usual pace.
+      if (r.status === 429) st.backoff = Math.min(Math.max((st.backoff || 150) * 2, 300), 1800);
+      finish({ note: failure(id, r.status), error: true }, r.status === 429 ? Math.max(st.backoff, every) : every);
+    }));
+  }));
+}
+
+function writeUsage() {
+  const providers = {};
+  for (const [id, st] of Object.entries(usage)) {
+    providers[id] = { found: !!st.found, plan: st.plan ?? null, windows: st.windows ?? [], at: st.at ?? null,
+      checked: st.checked ?? null, note: st.note ?? null, error: !!st.error, every: st.every ?? USAGE_EVERY[id] };
+  }
+  const text = JSON.stringify({ providers });
+  if (text === lastUsage) return;
+  lastUsage = text;
+  writeText(`${dataDir}/usage.json`, JSON.stringify({ updated: Date.now(), providers }));
+}
+
+// Once a second while Usage is on: starts each agent's fetch when it is due.
+function usageTick() {
+  const now = Date.now();
+  reapCaptures();
+  const asked = exists(`${dataDir}/usage-refresh`);
+  if (asked) remove(`${dataDir}/usage-refresh`);
+  let changed = false;
+  for (const [id, p] of Object.entries(PROVIDERS)) {
+    const st = usage[id] ?? (usage[id] = { next: 0 });
+    const found = p.found ? p.found() : p.dirs.some(d => exists(`${HOME}/${d}`));
+    if (found !== !!st.found) { st.found = found; changed = true; }
+    if (!found) continue;
+    if (st.busy && now - st.started > 120000) st.busy = false; // an answer that never came
+    if (asked && !st.backoff) st.next = Math.min(st.next, (st.last ?? 0) + USAGE_GAP[id] * 1000);
+    if (!st.busy && now >= st.next) fetchUsage(id);
+  }
+  if (changed || lastUsage === null) writeUsage();
+}
+
 // MARK: life
 
 function run(argv) {
@@ -454,6 +937,7 @@ function run(argv) {
     if (running.length) reapTasks();
     if (tick % 2 === 0) drainInbox();
     if (tick % 5 === 0) loadConfig();
+    if (tick % 10 === 0 && usageOn) usageTick();
   }));
   app.run;
 }

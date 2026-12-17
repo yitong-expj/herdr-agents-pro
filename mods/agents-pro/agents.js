@@ -2,8 +2,12 @@
 // Order: waiting (blocked) > unread done > running (working) > read done (idle); same state: latest change first.
 // Unread = Herdr's own "done" (finished while you were not looking); Herdr turns it into "idle" once you look.
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-16 21:39
-// Version: 3.2
+// Updated: 2026-12-17 18:09
+// Version: 4.2
+// 4.2: the web-server badge is the globe alone (no port), however many ports; its tooltip has one line per
+//      port with the address and the command that serves it.
+// 4.1: a web-server badge after the project name (globe and ":5173", "+1" for more) when the agent or one
+//      of its helpers has a program listening on a port (servers.js); its tooltip lists the addresses.
 // 3.2: the Parked row always shows while there are agents, "Parked 0" included (no chevron, no click,
 //      a tooltip says how to park).
 // 3.1: "Parked" folder. A row's hover button parks an agent (core label agents-pro.parked, written with
@@ -25,6 +29,8 @@ import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrd
 
 // Status colors
 const PB = { blocked: "#E63946", working: "#D4A036", done: "#6B9A7A" };
+// The web-server badge: teal, apart from the status colors and the accent of the machine badge.
+const SERVER = "#2BA3A3";
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 }; // done = unread (finished while you were not looking), idle = read
 
 // Brand tile colors by agent app / program key. The glyph is always Herdr's own program icon, so every
@@ -296,6 +302,7 @@ export class AgentList {
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     // Icon tile: brand color at ~11% fill + 45% border, Herdr's program icon on it; unknown agents get a plain tile
     const brand = brandOf(a);
+    const served = this.servers?.ports([a.address, ...members.map(m => m.terminal.address)]) ?? [];
     const tile = h_flex().id(`agent-icon-${a.address}`).size(28).flex_none().items_center().justify_center().rounded(7)
       .bg(brand ? brand + "1C" : t.background).border(1).border_color(brand ? brand + "73" : t.border)
       .child(pic ?? div().text_size(11).text_color(t.dim).child((a.program?.name ?? "?").slice(0, 1)))
@@ -318,7 +325,8 @@ export class AgentList {
           .child(div().min_w(0).truncate().font_medium().text_color(muted ? t.muted : t.foreground).child(project))
           // Remote machine name as a badge: faint accent fill and a thin border
           .when(Boolean(machine), el => el.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.accent + "66")
-            .bg(t.accent + "26").text_size(10).font_medium().line_height("14px").text_color(t.accent).child(machine))))
+            .bg(t.accent + "26").text_size(10).font_medium().line_height("14px").text_color(t.accent).child(machine)))
+          .when(served.length > 0, el => el.child(this.serverBadge(a, served))))
         .child(div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(session)))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
@@ -334,6 +342,16 @@ export class AgentList {
         .when(!a.parked, el => el.child(this.rowButton(t, `pin-${a.address}`, a.pinned ? "pin-off" : "pin",
           a.pinned ? "Unpin" : "Pin to the top", cx => this.writeFlag("pin", a.address, !a.pinned, cx))))))
       .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)));
+  }
+
+  // Web servers the agent (or a helper) started: a teal badge with only a globe, however many there are.
+  // The tooltip has the details, one line per port: its addresses and the command that serves it.
+  serverBadge(a, served) {
+    const where = s => s.hosts.map(h => (h === "*" || h === "0.0.0.0" || h === "::" ? `*:${s.port}` : `${h.includes(":") ? `[${h}]` : h}:${s.port}`)).join(", ");
+    return h_flex().id(`agent-servers-${a.address}`).h(16).px(4).flex_none().items_center().rounded(4).border_1()
+      .border_color(SERVER + "66").bg(SERVER + "26").text_color(SERVER)
+      .tooltip(served.map(s => `${where(s)}  ·  ${s.command ?? s.name}`).join("\n"))
+      .child(svg("mods/agents-pro/icons/globe.svg").size(10).flex_none());
   }
 
   subRow(t, parent, { terminal: k, status, lines }, shown, listed) {

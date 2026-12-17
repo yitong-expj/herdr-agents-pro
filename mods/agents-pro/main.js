@@ -1,7 +1,14 @@
 // agents-pro/main.js: the Agents list block (Agents part of Herdr's sheet-side, on its own)
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-13 16:06
-// Version: 3.1
+// Updated: 2026-12-17 18:20
+// Version: 4.5
+// 4.5: the Settings dialog is 680 / 640 (measured) for the one-sentence note at its bottom.
+// 4.4: the Settings dialog is back to 736 / 686: the "Web servers" group and its note are gone.
+// 4.3: a ServerWatch (servers.js) feeds the list's web-server badges; the Settings dialog is 132 taller
+//      (868 / 828, measured) for the "Web servers" group and the longer note at its bottom.
+// 4.2: the Settings dialog is 16 taller (736 / 686) for the longer note at its bottom (relays).
+// 4.1: the Usage block (usage.js) under the list, after Parked, while Usage is on; the Settings dialog
+//      is 80 taller (720 / 670) for its switch.
 // 3.1: also Herdr's toast mod: opened with toast props (a layout's root "toast": "agents-pro"), it draws
 //      the notice with Toast (toast.js), which drops an agent's notice while a card shows it. The
 //      Settings dialog is 640 tall (was 590) while the layout doesn't use it, for the line that says so.
@@ -25,6 +32,8 @@ import { AgentList, groupedBySpace } from "./agents.js";
 import { Watcher } from "./alerts.js";
 import { Settings, toastHint } from "./settings.js";
 import { Toast, isToast } from "./toast.js";
+import { UsagePanel } from "./usage.js";
+import { ServerWatch } from "./servers.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, toggleSidebar } from "./sidebar.js";
 
 const icon = (name, size) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
@@ -37,6 +46,8 @@ export default class AgentsPro extends View {
     if (checking()) return;
     this.watcher = new Watcher();
     cx.timer.every(1000, () => this.watcher.poll());
+    this.usage = new UsagePanel(cx);
+    this.agents.servers = new ServerWatch(cx);
   }
 
   button(t, id, glyph, label, action) {
@@ -67,7 +78,7 @@ export default class AgentsPro extends View {
       `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
       () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
     const gear = this.button(t, "agents-pro-settings", "settings", "Agents Pro settings",
-      () => openOverlay({ mod: "agents-pro", kind: "dialog", width: 460, height: toastHint() ? 640 : 590, props: { settings: true } }));
+      () => openOverlay({ mod: "agents-pro", kind: "dialog", width: 460, height: toastHint() ? 680 : 640, props: { settings: true } }));
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!narrow, el => el.child(h_flex().h(30).flex_none().px(8).mx(8).mt(6).items_center().justify_between()
         .text_size(11.5).font_medium().text_color(t.dim).child(this.title(t))
@@ -76,7 +87,8 @@ export default class AgentsPro extends View {
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
       .child(v_flex().id("agents-pro-list").flex_1().min_h(0).px(narrow ? 0 : 8)
-        .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow)))
+        .overflow_y_scrollbar().mode("hover")
+        .children([...this.agents.rows(t, narrow), ...(narrow || !this.usage ? [] : this.usage.rows(t))]))
       .when(narrow, el => el.child(h_flex().h(28).flex_none().items_center().justify_center()
         .child(div().id("agents-pro-expand").text_color(t.dim).hover(s => s.text_color(t.foreground)).tooltip("Expand sidebar")
           .on_click(toggleSidebar).child("»"))));

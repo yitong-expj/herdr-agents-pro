@@ -1,11 +1,18 @@
 // agents-pro/alerts.js: notification cards over every app and a global shortcut, on macOS; and the two
 // in-app shortcuts for moving through the list, which live in Herdr's keys.json.
-// Both are off until the person turns them on in Settings. Turned on, they need the helper,
+// Both are off until the person turns them on in Settings; Usage is on until turned off. They need the helper,
 // helper/helper.js, a script for macOS's own JavaScript for Automation: this module starts it with
 // /usr/bin/osascript in the background and talks to it through files in data/agents-pro/.
-// Nothing to build or install. No network.
-// Updated: 2026-12-12 23:14
-// Version: 1.10
+// Nothing to build or install. The mod itself never goes online; the helper does only for Usage.
+// Updated: 2026-12-17 18:14
+// Version: 2.4
+// 2.4: no servers setting: the web-server badge is always on (an old "servers" key in settings.json is dropped).
+// 2.3: a fourth setting, servers (the badge for agents' web servers, servers.js; on by default, "servers": false
+//      turns it off). It needs no helper; settings.json is saved on every platform, before the macOS check.
+// 2.2: Usage is on by default: only an explicit "usage": false in settings.json turns it off, so on macOS
+//      the list's first poll starts the helper for it.
+// 2.1: a third switch, usage (off by default): config.json carries "usage": true, the helper starts for
+//      it too, and stays running while any of the three is on. UsagePanel (usage.js) shows what it fetches.
 // 1.10: passes this Herdr's pid to the helper (--herdr-pid "$PPID"), so it follows the right one when two are open.
 // 1.9: setAppKey refuses a chord any keys.json line has, even one for the same command (it used to take
 //      that line over, and a later Reset would have rewritten it); its own line is rewritten in place.
@@ -54,7 +61,7 @@ export function canonKeys(s) {
 const sameKeys = (a, b) => canonKeys(a) === canonKeys(b);
 export const supported = () => window()?.platform === "macos";
 
-const DIR = () => `${appHome()}/data/agents-pro`;
+export const DIR = () => `${appHome()}/data/agents-pro`;
 const SRC = () => `${appHome()}/mods/agents-pro/helper`;
 const HELPER = () => `${SRC()}/helper.js`;
 const KEYS_FILE = () => `${appHome()}/keys.json`;
@@ -70,6 +77,7 @@ const legacy = v => (str(v) === OLD_DEFAULT_HOTKEY ? null : str(v));
 const tidy = v => ({
   cards: v?.cards === true,
   hotkeyOn: v?.hotkeyOn === true,
+  usage: v?.usage !== false,
   globalKey: str(v?.globalKey) ?? str(v?.keys?.top) ?? legacy(v?.hotkey) ?? GLOBAL_DEFAULT,
   appKeys: Object.fromEntries(APP_SHORTCUTS.map(n => [n, str(v?.appKeys?.[n]) ?? str(v?.keys?.[n]) ?? APP_DEFAULTS[n]])),
 });
@@ -178,18 +186,18 @@ async function stop(pid) {
 }
 
 // Makes the helper match the settings: writes config.json (a running helper follows it, and exits
-// when both features are off), stops a helper of another version, and starts it.
+// when all three features are off), stops a helper of another version, and starts it.
 // Resolves to { ok, state: "off" | "on" } or { ok: false, reason: "macos" | "error", detail }.
 async function apply() {
+  await savePrefs();
   if (!supported()) return { ok: false, reason: "macos" };
   const p = prefs();
-  const config = JSON.stringify({ cards: p.cards, hotkeys: p.hotkeyOn ? { top: p.globalKey } : null });
+  const config = JSON.stringify({ cards: p.cards, hotkeys: p.hotkeyOn ? { top: p.globalKey } : null, usage: p.usage });
   await mkdir(`${DIR()}/inbox`, { recursive: true });
-  await savePrefs();
   let old = null;
   try { old = await readFile(`${DIR()}/config.json`, "utf8"); } catch {}
   if (old !== config) await writeFile(`${DIR()}/config.json`, config);
-  if (!p.cards && !p.hotkeyOn) return { ok: true, state: "off" };
+  if (!p.cards && !p.hotkeyOn && !p.usage) return { ok: true, state: "off" };
 
   // The Swift helper of 1.4 and before left its build here; the script needs none.
   for (const old of ["agents-pro-helper", "agents-pro-helper.new"]) await unlink(`${DIR()}/${old}`).catch(() => {});
@@ -253,7 +261,7 @@ export class Watcher {
       if (!this.started) {
         this.started = true;
         const p = await loadPrefs();
-        if (p.cards || p.hotkeyOn) ensure();
+        if (p.cards || p.hotkeyOn || p.usage) ensure();
       }
       await this.check();
     } finally { this.busy = false; }

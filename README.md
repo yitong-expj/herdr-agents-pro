@@ -32,6 +32,27 @@ Both are off until you turn them on with the gear next to the sort button. In th
 
 The agents in both recordings are sample terminals that report their status the way agents do (OSC 7501).
 
+## Usage (macOS)
+
+On by default on macOS; turn it off in Settings. A `Usage` block under `Parked` shows your plan limits, one group per agent: Claude Code, Codex, Antigravity, Grok and Kimi, the ones on this Mac.
+
+- Each limit (for example `5h` and `Week`) has a bar, the share used, and the time until it resets. Bars turn amber at 70% and red at 90%. Only the limits your plan has are shown: some plans have no 5h limit (for example Codex Pro or Antigravity Free) and Kimi's newer plans have a month instead of a week. A green dot marks an agent that runs in Herdr now.
+- It checks about once a minute (Claude Code and Antigravity every 2 minutes, Claude Code through a relay every 15). The arrow on the `Usage` row checks now. The last limits are kept when you turn Usage off or quit Herdr: turning it on again shows them at once, faded with their age, and each agent is checked again only when its turn comes.
+- Antigravity's limits come from its own CLI, `agy usage --json` (agy 1.5.22 or later), with agy's own sign-in: the way Google supports for scripts. It shows them per model group (Gemini; Claude and GPT).
+- For the others it uses the login that each agent's own CLI keeps on this Mac. It never signs in, renews or changes that login. When a login has expired, the row says so; run that agent and it renews it.
+- Claude Code set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`): nothing on your Mac keeps a relayed login's limits, so every 15 minutes it sends that relay a 1-token message ("hi") with the same key, and reads the limits Anthropic puts in the reply's headers (`Week`, `Fable`'s own week, and `5h` when it comes). It names CRS and sub2api relays; for sub2api without those headers it reads the relay's own `/v1/usage`. Each check costs one tiny request on that account.
+- Signed in with an API key, or Codex set to a relay (`model_provider`), an agent shows no plan limits; its row says so.
+- So far Codex, Antigravity and Claude Code through a CRS relay have been checked against real accounts. Claude Code with a plan login, sub2api, Grok and Kimi follow what their services answer today, but haven't been seen working yet.
+
+## Web server badge
+
+Agents often start a web server to preview or check their work. When one does, its row gets a small teal globe after the project name, however many ports it opened. Hover it to see each port's address and the command that serves it, such as `127.0.0.1:5173  ·  python3 -m http.server 5173`.
+
+- It works on any platform, for agents on this computer and on your other machines (through Herdr's own connection).
+- Every 10 seconds, while the window is on screen, it runs `ps` and `lsof` once on each machine with agents, and finds the programs under each agent's terminal that listen on a TCP port. The agent's own port (Antigravity has one) and a browser a tool drives don't count.
+- A server that detaches from the terminal (`nohup … &` in a subshell, a daemon) isn't found.
+- Always on; there is no switch for it.
+
 ## Install
 
 Ask the agent in your Herdr window:
@@ -63,17 +84,18 @@ To undo, set the block back to `{ "mod": "sheet-side", "props": { "part": "agent
 
 Mods run as trusted code, so here is what this one does:
 
-- It makes no network requests.
+- The list makes no network requests. Only Usage goes online, and it is on by default (turn it off in Settings before the first check if you don't want this): the script asks `api.anthropic.com`, `chatgpt.com`, `cli-chat-proxy.grok.com` and `api.kimi.com` for your plan limits, each with that agent's own login, and runs `agy usage --json` for Antigravity's. If Claude Code is set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`), it asks that relay instead, with the key from that file: its `/health` (and sub2api's `/setup/status` and `/v1/usage`), and every 15 minutes a 1-token message, which uses a little of that account's quota. The key goes only to the relay Claude Code already sends it to.
 - To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses. To park one it calls `hc label <terminal> agents-pro.parked=1`; moving it back removes that label.
-- The list alone runs no programs and writes only its own `localStorage` (state-change times, folded helpers, pending pins, whether the Parked folder is open).
-- Notifications and the global shortcut are off until you turn them on. On macOS, turning either on runs `helper/helper.js`, a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). The mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, brings Herdr forward, and runs Herdr's own CLI. It exits when both are off or Herdr quits. It needs no Accessibility permission.
+- For the web server badge (always on, any platform), the mod runs `/bin/sh -c 'ps …; lsof …; ps …'` through `exec`, every 10 seconds while the window shows, on each machine that has agents (remote ones through Herdr), and `hc get <terminal> --json` for each agent's process id. The last `ps` reads the command lines of the listening programs only, for the tooltip; they stay on your screen. Both only read. There is no switch for it.
+- With notifications, the global shortcut and Usage off, the list runs only the web server badge's `ps` and `lsof` and `hc get`, and writes only its own `localStorage` (state-change times, folded helpers, pending pins, whether the Parked folder and the Usage block are open).
+- Notifications and the global shortcut are off until you turn them on; Usage is on until you turn it off. On macOS, while any of them is on, the mod runs `helper/helper.js` (so, by default, as soon as the list first shows), a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). For the script, the mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, brings Herdr forward, and runs Herdr's own CLI. For Usage it also reads the agents' logins: `~/.codex/auth.json`, `~/.grok/auth.json`, `~/.kimi-code/` or `~/.kimi/credentials/kimi-code.json`, and Claude Code's Keychain item (through `/usr/bin/security`) or `~/.claude/.credentials.json`; and, for relays, the `env` of `~/.claude/settings.json` and the top of `~/.codex/config.toml`. It never writes them. For Antigravity it runs `agy usage --json` (with auto-update off for that run). It exits when all three are off or Herdr quits. It needs no Accessibility permission.
 - As your layout's toast mod, it draws Herdr's notices the way the shipped `toast` mod does. It hides only an agent's own notice, and only while notification cards are on and the script runs; to check that the script runs, it uses `/bin/kill -0`.
-- It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`.
+- It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`, Usage's last limits (`usage.json`) included.
 - Changing a "Shortcuts in Herdr" key rewrites only that key's line in `~/.config/herdr-app/keys.json`; it saves the old file as `data/agents-pro/keys.json.bak` first, and refuses a key you already use.
 
 ## Notes
 
-- Tested with Herdr app 0.1.20 and 0.1.21 on macOS. Notifications and shortcuts: Herdr app 0.1.21, macOS 26. On other systems the list works and Settings says those are macOS only.
+- Tested with Herdr app 0.1.20 and 0.1.21 on macOS. Notifications, shortcuts and Usage: Herdr app 0.1.21, macOS 26. On other systems the list works and Settings says those are macOS only.
 - A shortcut another tool (Hammerspoon, Raycast…) also binds may run both; macOS only reports it when it refuses the key.
 - Times start at `<1m` after you install it, because the last state-change times are stored per mod.
 - Brand colors live in `BRANDS` in `mods/agents-pro/agents.js`, keyed by agent app or program key.
@@ -140,6 +162,27 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 
 两段录屏里的 agent 都是示例终端，它们像 agent 一样上报状态（OSC 7501）。
 
+## 用量 Usage（macOS）
+
+在 macOS 上默认开启，可以在设置里关掉。开启时，`Parked` 下面多出一块 `Usage`，显示套餐额度。按 agent 分组：Claude Code、Codex、Antigravity、Grok、Kimi，只显示这台 Mac 上有的。
+
+- 每项额度（例如 `5h`、`Week`）有一根进度条、已用比例和距离重置的时间。用到 70% 变黄，90% 变红。只显示你的套餐实际有的额度：有的套餐没有 5h 额度（例如 Codex Pro、Antigravity Free），Kimi 的新套餐没有周额度，改为月额度。正在 Herdr 里运行的 agent，名字后面有一个绿点。
+- 大约每分钟查一次。Claude Code 和 Antigravity 每 2 分钟查一次，走中转的 Claude Code 每 15 分钟查一次。点 `Usage` 行上的箭头，马上查一次。关掉 Usage 或退出 Herdr 时，最近一次的额度会保留。再打开时，它马上显示这些额度，变淡并标出是多久前查的；每个 agent 到了自己的间隔才重新查。
+- Antigravity 的额度来自它自己的命令行：`agy usage --json`（agy 1.5.22 或更新），用 agy 自己的登录。这是 Google 支持脚本使用的方式。额度按模型分组显示：Gemini；Claude and GPT。
+- 其他 agent，它用各自命令行在这台 Mac 上保存的登录信息。它不登录，不续期，也不改动这些登录信息。登录过期时，这一组会提示；运行一次那个 agent，它会自己续期。
+- Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`），这台 Mac 上没有地方保存中转登录的额度。所以脚本每 15 分钟用同一个 key 给那台中转发一条 1 token 的消息（"hi"），从回复的响应头里读出 Anthropic 给的额度：`Week`、Fable 单独的周额度 `Fable`，有时还有 `5h`。脚本能认出 CRS 和 sub2api；sub2api 不带这些响应头时，改读它自己的 `/v1/usage`。每查一次，都会在那个账号上用掉一次很小的请求。
+- 用 API key 登录的 agent，以及走中转（设了 `model_provider`）的 Codex，不显示套餐额度，这一组会说明。
+- 目前 Codex、Antigravity、走 CRS 中转的 Claude Code 用真实账号验证过。用订阅登录的 Claude Code、sub2api、Grok、Kimi 按各家服务现在的返回格式实现，还没有见过成功返回。
+
+## 网页服务徽标
+
+agent 经常会开一个网页服务，用来预览或检查结果。开了服务的 agent，项目名后面会多一个青色的小地球图标。不管开了几个端口，都只显示这一个图标。鼠标悬停时，每个端口一行，列出地址和启动它的命令，例如 `127.0.0.1:5173  ·  python3 -m http.server 5173`。
+
+- 所有平台都能用。这台电脑上的 agent 和你其他机器上的 agent 都会检测（远程机器通过 Herdr 自己的连接）。
+- 窗口显示在屏幕上时，每 10 秒在每台有 agent 的机器上运行一次 `ps` 和 `lsof`，找出每个 agent 终端下面在监听 TCP 端口的程序。agent 程序自己的端口（Antigravity 有一个）和工具控制的浏览器不算。
+- 脱离了终端的服务（例如在子 shell 里 `nohup … &`，或者守护进程）检测不到。
+- 一直开启，没有开关。
+
 ## 安装
 
 在 Herdr 窗口里对 agent 说：
@@ -174,21 +217,24 @@ and use it for the agents block of my sidebar layout and as that layout's toast 
 
 Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 
-- 不联网。
+- 列表本身不联网。只有 Usage 会让脚本联网，而 Usage 默认开启。不想联网的话，在第一次查询之前到设置里关掉它。联网时：它向 `api.anthropic.com`、`chatgpt.com`、`cli-chat-proxy.grok.com`、`api.kimi.com` 查询套餐额度，每家用该 agent 自己的登录信息；Antigravity 的额度通过运行 `agy usage --json` 获取。Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`），脚本改为询问那台中转，用该文件里的 key：请求它的 `/health`（sub2api 还有 `/setup/status` 和 `/v1/usage`），并每 15 分钟发一条 1 token 的消息，这会用掉那个账号的一点额度。key 只发给 Claude Code 本来就在用的那台中转。
 - 置顶 agent 时，它调用 `hc label <terminal> herdr.pinned=1`。Herdr 自带的置顶功能用的也是这个标签。把 agent 收进 Parked 时，它调用 `hc label <terminal> agents-pro.parked=1`；移回列表时删掉这个标签。
-- 只用列表本身时，它不运行任何程序，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择、还没生效的置顶，以及 Parked 文件夹是否展开。
-- 通知和全局快捷键默认关闭。在 macOS 上打开任意一项后，它会用系统自带的 `osascript` 在后台运行本文件夹里的脚本 `helper/helper.js`。不用下载，也不用编译。
-  - mod 只在启动和停止这个脚本时用 `exec`，用到 `/bin/sh`、`/bin/kill`、`/bin/sleep`。
+- 为了网页服务徽标（一直开启，所有平台），mod 通过 `exec` 运行 `/bin/sh -c 'ps …; lsof …; ps …'`：窗口显示时每 10 秒一次，在每台有 agent 的机器上运行（远程机器通过 Herdr）。它还用 `hc get <terminal> --json` 取得每个 agent 的进程号。最后那次 `ps` 只读取在监听端口的程序的命令行，用于悬停提示，只显示在你的屏幕上。这些都只读。它没有开关。
+- 通知、全局快捷键和 Usage 都关掉时，列表只运行网页服务徽标的 `ps`、`lsof` 和 `hc get`，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择、还没生效的置顶，以及 Parked 文件夹和 Usage 块是否展开。
+- 通知和全局快捷键默认关闭，Usage 默认开启。在 macOS 上，只要有一项开着，mod 就会用系统自带的 `osascript` 在后台运行本文件夹里的脚本 `helper/helper.js`。不用下载，也不用编译。
+  - 对这个脚本，mod 只在启动和停止它时用 `exec`，用到 `/bin/sh`、`/bin/kill`、`/bin/sleep`。
   - 脚本负责画卡片、监听那一个快捷键、把 Herdr 切到前台，并运行 Herdr 自带的命令行。
-  - 两项都关掉，或 Herdr 退出时，脚本会自己退出。
+  - 为了 Usage，脚本还会读取各 agent 的登录信息：`~/.codex/auth.json`、`~/.grok/auth.json`、`~/.kimi-code/` 或 `~/.kimi/` 下的 `credentials/kimi-code.json`，以及 Claude Code 存在钥匙串里的条目（通过 `/usr/bin/security` 读取）或 `~/.claude/.credentials.json`；为了识别中转，还读 `~/.claude/settings.json` 的 `env` 和 `~/.codex/config.toml` 开头的设置。它只读，不写。
+  - 为了 Antigravity，脚本运行 `agy usage --json`，这一次运行关闭 agy 的自动更新。
+  - 三项都关掉，或 Herdr 退出时，脚本会自己退出。
   - 不需要「辅助功能」权限。
 - 作为布局的通知 mod 时，它按 Herdr 自带 `toast` mod 的样子显示 Herdr 的通知。它只隐藏 agent 自己的通知，而且只在通知卡片打开、脚本在运行时隐藏。检查脚本是否在运行时，它用 `/bin/kill -0`。
-- 设置和脚本的文件放在 `~/.config/herdr-app/data/agents-pro/`。
+- 设置和脚本的文件放在 `~/.config/herdr-app/data/agents-pro/`，包括 Usage 最近一次查到的额度（`usage.json`）。
 - 修改「Herdr 内快捷键」时，只改写 `~/.config/herdr-app/keys.json` 里对应的那一行。改写前，原文件先另存为 `data/agents-pro/keys.json.bak`。你已经在用的键，它不会占用。
 
 ## 说明
 
-- 在 macOS 上的 Herdr App 0.1.20 和 0.1.21 测试过。通知和快捷键在 Herdr App 0.1.21、macOS 26 上测试过。在其他系统上，列表照常可用，设置里会提示这两项只支持 macOS。
+- 在 macOS 上的 Herdr App 0.1.20 和 0.1.21 测试过。通知、快捷键和 Usage 在 Herdr App 0.1.21、macOS 26 上测试过。在其他系统上，列表照常可用，设置里会提示这几项只支持 macOS。
 - 如果别的工具（Hammerspoon、Raycast 等）也绑了同一个快捷键，按一次可能两边都会执行。只有 macOS 拒绝注册这个键时，设置里才会提示。
 - 刚装好时，所有 agent 的时长都从 `<1m` 开始。原因是 Herdr 按 mod 分开保存数据，这个 mod 读不到原来列表记录的时间。
 - 品牌色写在 `mods/agents-pro/agents.js` 的 `BRANDS` 里，按 agent 的 app 或 program key 对应。
