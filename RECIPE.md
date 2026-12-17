@@ -1,6 +1,6 @@
 # Agents Pro
 
-Never miss the agent that needs you. Herdr's Agents list becomes an inbox: the agent waiting on you sits on top, then the ones that finished while you were away (with a red dot), then the ones still running, then the ones you've seen. Your agent keys follow the same order. On macOS it can also show a card over every app when an agent needs you, and bring Herdr forward with a global shortcut, and show the plan limits of Claude Code, Codex, Antigravity, Grok and Kimi under the list; the first two are off until turned on in its Settings, and Usage is on until turned off there. On any platform, a teal badge with the port marks an agent that has started a web server (a preview page, say), on this computer or another machine; on until turned off in Settings.
+Never miss the agent that needs you. Herdr's Agents list becomes an inbox: the agent waiting on you on top, then the ones that finished while you were away (with a red dot), then running, then seen. Plus your plan limits under the list, a globe on agents serving a web page, and on macOS a card over every app.
 
 ![Agents Pro](preview.png)
 
@@ -8,7 +8,7 @@ Never miss the agent that needs you. Herdr's Agents list becomes an inbox: the a
 
 The mod fills one layout block: the `agents` block under the spaces list in the left sidebar:
 
-![Agents Pro in the Herdr window](docs/in-context.png)
+![Agents Pro in the Herdr window, with the spaces list hidden](docs/in-context.png)
 
 Top to bottom:
 

@@ -3,8 +3,12 @@
   docs/cover/cover.html: the gallery cover (preview.png) for Agents Pro, 1280x800 CSS px, exported at 2x.
   The list is redrawn from RECIPE.md's sizes and colors; program icons load from Herdr's own
   ~/.config/herdr-app/icons (not shipped in this repo). Export: docs/cover/render.sh
-  Updated: 2026-12-13 11:50
-  Version: 3.1
+  Updated: 2026-12-17 18:45
+  Version: 4.2
+  4.2: docs-site (on vps) serves a page too: one row with both the machine badge and the globe.
+  4.1: Agents Pro 1.4: a Usage card (the list's Usage block, zoomed) under the pitch, the teal globe badge on
+       web-app, and the Parked row under the list; the title on one line to make room. Same sample limits as
+       docs/list.gif.
   3.1: no key caps and no chips under the pitch; the card reads as a notification: a corner of the
        macOS menu bar above it, a ringing bell beside it, and streaks from the screen edge it slid in from.
   2.1: 1.1.0's two macOS extras: a notification card (helper/card.html's capsule) over the list, and the
@@ -52,14 +56,32 @@
   .pitch { position: absolute; left: 76px; top: 0; bottom: 0; width: 470px; display: flex; flex-direction: column; justify-content: center; }
   .kicker { font-family: var(--mono); font-size: 13px; letter-spacing: .22em; text-transform: uppercase; color: var(--dim); display: flex; align-items: center; gap: 12px; }
   .kicker i { width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 4px #E6394633; }
-  h1 { font-family: var(--serif); font-weight: 400; font-size: 132px; line-height: .9; letter-spacing: -.02em; margin-top: 26px; }
+  h1 { font-family: var(--serif); font-weight: 400; font-size: 112px; line-height: .9; letter-spacing: -.02em; margin-top: 22px; white-space: nowrap; }
   h1 em { font-style: italic; color: #F2D9C9; }
   .tagline { font-family: var(--serif); font-style: italic; font-size: 40px; line-height: 1.12; margin-top: 30px; color: #E4E4E6; }
   .tagline b { font-weight: 400; color: var(--red); font-style: italic; }
-  .sub { font-size: 17px; line-height: 1.55; color: var(--dim); margin-top: 22px; max-width: 420px; }
+  .sub { font-size: 17px; line-height: 1.55; color: var(--dim); margin-top: 22px; max-width: 430px; }
+
+  /* Under the pitch: the Usage block (usage.js), drawn at Herdr's sizes in its own floating panel, zoomed */
+  .unote { margin-top: 34px; font-family: var(--mono); font-size: 12px; letter-spacing: .18em; text-transform: uppercase; color: var(--dim); }
+  .ucard { zoom: 1.3; width: 300px; margin-top: 8px; background: var(--panel); border: 1px solid #FFFFFF12; border-radius: 14px; padding: 4px 8px 6px;
+    box-shadow: 0 1px 0 #FFFFFF0D inset, 0 30px 60px -20px #000000E6, 0 10px 24px -12px #000000CC; }
+  .uhead { height: 30px; padding: 0 8px; display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 500; color: var(--dim); }
+  .uhead .sp { flex: 1; }
+  .uagent { height: 24px; padding: 0 8px; display: flex; align-items: center; gap: 7px; }
+  .uagent .nm { font-size: 12.5px; color: var(--fg); }
+  .uagent .pl { font-size: 11px; color: var(--dim); }
+  .uagent .live { width: 6px; height: 6px; border-radius: 50%; background: #6B9A7A; margin: 0 4px; }
+  .ubar { height: 18px; padding: 0 8px 0 29px; display: flex; align-items: center; gap: 6px; font-size: 11px; }
+  .ubar .lb { width: 40px; color: var(--dim); }
+  .ubar .tr { flex: 1; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+  .ubar .tr i { display: block; height: 100%; border-radius: 2px; }
+  .ubar .pc { width: 30px; text-align: right; color: var(--fg); }
+  .ubar .rs { width: 42px; text-align: right; color: var(--dim); }
+  .ugroup { padding-bottom: 4px; }
 
   /* Right: the list, drawn at Herdr's own sizes, then zoomed */
-  .stage { position: absolute; left: 560px; top: calc(50% + 26px); transform: translateY(-50%); }
+  .stage { position: absolute; left: 560px; top: calc(50% + 50px); transform: translateY(-50%); }
   .panel { zoom: 1.62; width: 300px; background: var(--panel); border: 1px solid #FFFFFF12; border-radius: 14px; padding-bottom: 8px;
     box-shadow: 0 1px 0 #FFFFFF0D inset, 0 30px 60px -20px #000000E6, 0 10px 24px -12px #000000CC; }
   .head { height: 30px; margin: 6px 8px 0; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 500; color: var(--dim); }
@@ -76,6 +98,7 @@
   .l1 { display: flex; align-items: center; gap: 5px; min-width: 0; }
   .name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row.seen .name { color: var(--muted); }
+  .srv { height: 16px; padding: 0 4px; border-radius: 4px; display: grid; place-items: center; background: #2BA3A326; border: 1px solid #2BA3A366; }
   .badge { font-size: 10px; font-weight: 500; line-height: 14px; padding: 0 5px; border-radius: 4px; color: var(--accent); background: #8FAACC26; border: 1px solid #8FAACC66; }
   .session { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .time { font-size: 11.5px; color: var(--dim); flex: none; }
@@ -83,6 +106,8 @@
   .helper { height: 26px; padding: 0 8px 0 28px; display: flex; align-items: center; border-radius: 7px; }
   .tree { align-self: flex-start; margin-top: -4px; width: 9px; height: 17px; margin-right: 4px; border-left: 1.5px solid var(--input); border-bottom: 1.5px solid var(--input); border-bottom-left-radius: 6px; flex: none; }
   .helper .hname { flex: 1; font-size: 13px; color: var(--muted); }
+  .parked { height: 30px; margin: 4px 8px 0; padding: 0 8px; display: flex; align-items: center; gap: 7px; font-size: 11.5px; font-weight: 500; color: var(--dim); }
+  .parked .c { opacity: .8; font-weight: 400; } .parked .sp { flex: 1; }
 
   /* Status marks (RECIPE.md "Status mark") */
   .m-blocked { width: 20px; height: 20px; border-radius: 50%; border: 3px solid #E6394659; display: grid; place-items: center; }
@@ -143,9 +168,11 @@
 
 <section class="pitch">
   <div class="kicker"><i></i>A mod for Herdr</div>
-  <h1>Agents<br><em>Pro</em></h1>
+  <h1>Agents <em>Pro</em></h1>
   <p class="tagline">The agent that <b>needs you</b><br>is always on top.</p>
-  <p class="sub">Herdr's Agents list, sorted like an inbox. Finished while you were away? It keeps a red dot until you look. On macOS, a card finds you in any app.</p>
+  <p class="sub">Herdr's Agents list, sorted like an inbox, with a red dot until you look. A globe marks agents serving a page. On macOS, a card finds you in any app.</p>
+  <div class="unote">Plan limits, under the list</div>
+  <div class="ucard" id="usage"></div>
 </section>
 
 <div class="stage">
@@ -155,6 +182,7 @@
       <div class="sortbtn" id="sort"></div>
     </div>
     <div class="list" id="list"></div>
+    <div class="parked" id="parked"></div>
   </div>
   <div class="callouts" id="callouts"></div>
 </div>
@@ -172,12 +200,15 @@
 const HOME = new URLSearchParams(location.search).get("home") ?? "";
 const ICONS = `file://${HOME}/.config/herdr-app/icons/`;
 const CHROME = `file://${HOME}/.config/herdr-app/mods/workspace-chrome/`;
+// This mod's own icons (globe, gauge, refresh), from the repo.
+const OWN = new URL("../../mods/agents-pro/icons/", location.href).href;
+const mask = (url, size, color) => `<span class="tint" style="width:${size}px;height:${size}px;background:${color};-webkit-mask-image:url('${url}')"></span>`;
 document.getElementById("sort").innerHTML = `<span class="tint" style="width:15px;height:15px;background:var(--dim);-webkit-mask-image:url('${CHROME}clock.svg')"></span>`;
 // Row data: what the list would show with agents in all four states.
 const ROWS = [
   { s: "blocked", space: "api-server", session: "Run the migration on staging?", time: "<1m", icon: "codex", brand: "#10A37F", group: 1 },
-  { s: "done", space: "docs-site", badge: "vps", session: "Rewrite the install guide", time: "2m", icon: "gemini", tint: true, brand: "#8E75B2", group: 2 },
-  { s: "done", space: "web-app", session: "Fix the Cart and Payment totals", time: "5m", icon: "claude", brand: "#D97757", group: 2 },
+  { s: "done", space: "docs-site", badge: "vps", srv: true, session: "Rewrite the install guide", time: "2m", icon: "gemini", tint: true, brand: "#8E75B2", group: 2 },
+  { s: "done", space: "web-app", srv: true, session: "Fix the Cart and Payment totals", time: "5m", icon: "claude", brand: "#D97757", group: 2 },
   { s: "working", space: "mobile-app", session: "Add dark mode to settings", time: "8m", icon: "cursor", tint: true, brand: "#EDE3D0", group: 3,
     helper: { name: "test-runner", icon: "opencode", tint: true } },
   { s: "working", space: "infra", session: "Bump the Terraform providers", time: "12m", icon: "amp", brand: "#F34E3F", group: 3 },
@@ -215,7 +246,7 @@ document.getElementById("list").innerHTML = ROWS.map((a, i) => {
   const row = `<div class="row ${a.s === "blocked" ? "blocked" : ""} ${a.s === "idle" ? "seen" : ""}" data-g="${a.group}">
     <div class="slot">${mark(a.s)}</div>
     <div class="tile" style="background:${a.brand}1C;border-color:${a.brand}73">${icon(a.icon, a.tint)}</div>
-    <div class="text"><div class="l1"><span class="name">${a.space}</span>${a.badge ? `<span class="badge">${a.badge}</span>` : ""}</div>
+    <div class="text"><div class="l1"><span class="name">${a.space}</span>${a.badge ? `<span class="badge">${a.badge}</span>` : ""}${a.srv ? `<span class="srv">${mask(OWN + "globe.svg", 10, "#2BA3A3")}</span>` : ""}</div>
       <div class="session">${a.session}</div></div>
     ${a.helper ? `<span class="fold">${chevron}</span>` : ""}
     <span class="time">${a.time}</span></div>`;
@@ -224,6 +255,21 @@ document.getElementById("list").innerHTML = ROWS.map((a, i) => {
     <span class="hname">${a.helper.name}</span><div class="slot" style="width:15px;height:15px">${ring(0.7, 7)}</div></div>` : "";
   return row + helper;
 }).join("");
+
+// The Parked row (one agent parked), and the Usage block with the sample limits of docs/list.gif.
+document.getElementById("parked").innerHTML = `${mask(CHROME + "archive.svg", 13, "var(--dim)")}<span>Parked</span><span class="c">1</span>
+  <span class="sp"></span>${mask(CHROME + "chevron-right.svg", 13, "var(--dim)")}`;
+const LEVEL = used => (used >= 90 ? "#E63946" : used >= 70 ? "#D4A036" : "#6B9A7A");
+const USAGE = [
+  { icon: "claude", name: "Claude Code", plan: "Max", bars: [["5h", 34, "2h19m"], ["Week", 61, "4d5h"]] },
+  { icon: "codex", name: "Codex", plan: "Plus", bars: [["5h", 12, "3h39m"], ["Week", 78, "2d8h"]] },
+];
+document.getElementById("usage").innerHTML = `<div class="uhead">${mask(OWN + "gauge.svg", 13, "var(--dim)")}<span>Usage</span><span class="sp"></span>
+  ${mask(OWN + "refresh.svg", 12, "var(--dim)")}<span style="width:4px"></span>${mask(CHROME + "chevron-down.svg", 13, "var(--dim)")}</div>`
+  + USAGE.map(u => `<div class="ugroup"><div class="uagent"><img src="${ICONS}${u.icon}.svg" style="width:14px;height:14px">
+    <span class="nm">${u.name}</span><span class="pl">${u.plan}</span><span class="sp" style="flex:1"></span><i class="live"></i></div>`
+    + u.bars.map(([lb, used, rs]) => `<div class="ubar"><span class="lb">${lb}</span><span class="tr"><i style="width:${used}%;background:${LEVEL(used)}"></i></span>
+      <span class="pc">${used}%</span><span class="rs">${rs}</span></div>`).join("") + `</div>`).join("");
 
 // Brackets beside each group, measured from the drawn rows (the panel is zoomed, so scale by its zoom).
 const zoom = parseFloat(getComputedStyle(document.getElementById("panel")).zoom) || 1;

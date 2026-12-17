@@ -2,15 +2,15 @@
 
 **English** · [中文](#中文)
 
-Never miss the agent that needs you. Agents Pro is a mod for the [Herdr](https://herdr.dev) desktop app. It turns the Agents list in the left sidebar into an inbox, and on macOS it can call you back from any app.
+Never miss the agent that needs you. Agents Pro is a mod for the [Herdr](https://herdr.dev) desktop app. It turns the Agents list in the left sidebar into an inbox, shows your plan limits under it, and marks agents that serve a web page. On macOS it can also call you back from any app.
 
 ![Agents Pro](preview.png)
 
 ## The list
 
-The agent that needs you is on top, then the ones that finished while you were away, then the ones still running, and last the ones you have already seen. In this recording, Gemini on a remote machine (`vps`) and Claude Code finish and keep a red dot; Codex asks for approval and moves to the top; opening web-app clears its dot and moves it down:
+The agent that needs you is on top, then the ones that finished while you were away, then the ones still running, and last the ones you have already seen. In this recording, Gemini on a remote machine (`vps`) and Claude Code finish and keep a red dot; Codex asks for approval and moves to the top; opening web-app clears its dot and moves it down. web-app and docs-site (on `vps`) each run a preview server (the globe), infra is parked, and the [Usage](#usage-macos) block sits under the list:
 
-<img src="docs/list.gif" width="600" alt="The Agents list reordering as agents finish and ask for approval">
+<img src="docs/list.gif" width="400" alt="The Agents list reordering as agents finish and ask for approval, with the Parked row and the Usage block under it">
 
 - **Inbox order**: waiting > unread done > running > read done. Inside one state, the most recent change comes first. Pinned agents stay on top.
 - **Unread mark**: an agent that finished while you were looking elsewhere keeps a small red dot on its check mark. The dot goes away when you focus that agent. This is Herdr's own `done` → `idle` change; the mod keeps no read state of its own.
@@ -30,7 +30,7 @@ Both are off until you turn them on with the gear next to the sort button. In th
 - **Global shortcut** (any app): ⌃⌥O brings Herdr forward on the agent at the top of the list.
 - **Shortcuts in Herdr**: ⌃⌥↑ / ⌃⌥↓ select the agent above or below the current one. Changing them in Settings updates Herdr's own `keys.json`.
 
-The agents in both recordings are sample terminals that report their status the way agents do (OSC 7501).
+The agents in both recordings are sample terminals that report their status the way agents do (OSC 7501); the plan limits in the list recording are sample numbers.
 
 ## Usage (macOS)
 
@@ -109,7 +109,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 
 ## 中文
 
-不再错过等你处理的 agent。Agents Pro 是 [Herdr](https://herdr.dev) 桌面 App 的 mod。它把左侧栏的 Agents 列表改成收件箱。在 macOS 上，你在别的 App 里时，它也能叫你回来。
+不再错过等你处理的 agent。Agents Pro 是 [Herdr](https://herdr.dev) 桌面 App 的 mod。它把左侧栏的 Agents 列表改成收件箱，在列表下面显示套餐额度，并标出开了网页服务的 agent。在 macOS 上，你在别的 App 里时，它也能叫你回来。
 
 ## 列表
 
@@ -125,8 +125,9 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 - 远程机器（`vps`）上的 Gemini 和 Claude Code 先后完成，各自留着红点。
 - Codex 请求确认，移到最上面。
 - 打开 web-app 后，它的红点消失，它移到下面。
+- web-app 和 docs-site（在 `vps` 上）各开着一个预览服务（地球图标），infra 收进了 Parked，列表下面是 [Usage](#用量-usagemacos) 块。
 
-<img src="docs/list.gif" width="600" alt="agent 完成和请求确认时，Agents 列表重新排序">
+<img src="docs/list.gif" width="400" alt="agent 完成和请求确认时，Agents 列表重新排序；下面是 Parked 行和 Usage 块">
 
 - **收件箱排序**：等你处理 > 未读完成 > 运行中 > 已读完成。同一状态里，最近变化的排在前面。置顶的 agent 始终在最上面。
 - **未读红点**：agent 完成时如果你没在看它，它的对勾右上角会出现一个小红点。你切到这个 agent 后，红点就会消失。这直接用 Herdr 自己的 `done` → `idle` 状态变化，mod 不另外记录已读状态。
@@ -160,7 +161,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 - **全局快捷键**（任何 App 里都能用）：⌃⌥O 把 Herdr 切到前台，并选中列表最上面的 agent。
 - **Herdr 内快捷键**：⌃⌥↑ / ⌃⌥↓ 选中当前 agent 的上一个或下一个。在设置里改键，改的是 Herdr 自己的 `keys.json`。
 
-两段录屏里的 agent 都是示例终端，它们像 agent 一样上报状态（OSC 7501）。
+两段录屏里的 agent 都是示例终端，它们像 agent 一样上报状态（OSC 7501）。列表录屏里的套餐额度是示例数字。
 
 ## 用量 Usage（macOS）
 
