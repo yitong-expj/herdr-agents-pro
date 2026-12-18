@@ -114,6 +114,7 @@ Mods run as trusted code, so here is what this one does:
 - Times start at `<1m` after you install it, because the last state-change times are stored per mod.
 - Brand colors live in `BRANDS` in `mods/agents-pro/agents.js`, keyed by agent app or program key.
 - `RECIPE.md` describes the mod in full, so an agent can rebuild it if a Herdr update breaks these files.
+- Run `node --test tests/recipe-size.test.mjs` before publishing. The repository warns above 55,000 bytes and fails at 64,000 bytes to leave room for the gallery's size limit.
 
 ## License
 
@@ -269,6 +270,7 @@ Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 - 刚装好时，所有 agent 的时长都从 `<1m` 开始。原因是 Herdr 按 mod 分开保存数据，这个 mod 读不到原来列表记录的时间。
 - 品牌色写在 `mods/agents-pro/agents.js` 的 `BRANDS` 里，按 agent 的 app 或 program key 对应。
 - `RECIPE.md` 完整描述了这个 mod。如果 Herdr 升级后这些文件不能用了，agent 可以照着它重新做一个。
+- 发布前运行 `node --test tests/recipe-size.test.mjs`。为避免超出画廊体积限制，仓库在文件超过 55,000 字节时预警，达到 64,000 字节时测试失败。
 
 ## 许可证
 
