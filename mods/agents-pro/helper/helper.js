@@ -5,9 +5,15 @@
 // block. Started only when the person turns on notifications, that shortcut or Usage. Nothing to build or
 // install. It writes only <dir> and runs Herdr's own CLI; with Usage on it also reads the agents' own
 // logins (read only, never renewed) and asks their services, runs /usr/bin/security for Claude's, and
-// runs `agy usage --json` for Antigravity's. When Claude Code goes through a relay, it asks that relay instead.
-// Updated: 2026-12-17 16:52
-// Version: 3.5
+// runs `agy usage --json` for Antigravity's. When Claude Code goes through a relay, it reads passive state
+// from the local relay tap (relay-tap.mjs) or sub2api's read-only /v1/usage, never sending /v1/messages.
+// Updated: 2026-12-18 11:41
+// Version: 4.2
+// 4.2: avoid inheriting stale pre-tap 900s interval on startup and allow zero-gap refresh for passive relay tap.
+// 4.1: passive relay tap + 401/403 circuit breaker. Removes the 15-minute /v1/messages probe completely;
+//      reads passive rate-limit headers and error details from relay-tap-state.json via relay-tap.mjs,
+//      extracts real API error messages on failures, and halts auto-polling on 401/403 until token change
+//      or manual refresh.
 // 3.5: usage.json is a cache. It stays when Usage goes off or the helper exits, and turning Usage on picks
 //      it up: each agent waits out its own pace from the cached check instead of being asked again at once
 //      (a relay is not sent a message on every switch), and the list can show the cached limits at once.
@@ -47,9 +53,9 @@
 //                 "action": { "name": "agent.focus", "args": { "terminal": ... } } | null }
 // status.json (written here): { pid, version, herdrPid, cards, usage, hotkeys: { top: { keys, state: "ok"|"taken"|"unsupported" } } }
 // usage.json (written here): { updated, providers: { <id>: { found, plan, windows: [{ label, used, resetsAt, group? }],
-//              at, checked, note, error, every } } }: id is claude, codex, antigravity, grok or kimi; used is 0..100;
+//              at, checked, note, error, every, passive? } } }: id is claude, codex, antigravity, grok or kimi; used is 0..100;
 //              times are ms since 1970; at is the last answer that carried limits; every is the seconds between
-//              checks. Kept while Usage is off, as the cache the next turn-on starts from.
+//              checks; passive is true when limits come passively from relay-tap. Kept while Usage is off, as the cache the next turn-on starts from.
 // usage-refresh (written by the mod): fetch every agent's limits now, within each one's shortest gap.
 // card.html: {{state}} {{label}} {{brand}} {{icon}} {{project}} {{meta}} {{summary}} {{duration}};
 //            <meta name="pm-size" content="360x54"> sets the card size. Re-read for every card.
@@ -77,7 +83,7 @@ ObjC.bindFunction('open', ['int', ['char *', 'int']]);
 ObjC.bindFunction('flock', ['int', ['int', 'int']]);
 ObjC.bindFunction('getpid', ['int', []]);
 
-const VERSION = "3.5";
+const VERSION = "4.2";
 const HERDR_BUNDLE = 'dev.herdr.app';
 const MAX_CARDS = 3, GAP = 8, MARGIN = 14, DURATION = 8;
 const SLIDE_IN = 0.28, SLIDE_OUT = 0.22, SHIFT = 0.2, CLOSE_ZONE = 44;
@@ -535,10 +541,12 @@ function agyPath() {
 }
 
 // MARK: relays (Claude Code set to a relay in ~/.claude/settings.json)
-// Nothing on this Mac keeps the limits of a relayed login: Claude Code reads them from each reply's headers
-// and stores none. So the helper sends the relay one 1-token message, with the key Claude Code uses, every
-// 15 minutes, and reads the anthropic-ratelimit-unified-* headers that the relay passes on from Anthropic.
-const RELAY_EVERY = 900;
+// Never send synthetic /v1/messages probes: if ANTHROPIC_BASE_URL points to the local relay tap, read
+// relay-tap-state.json passively and ping its loopback health endpoint; otherwise only identify the relay
+// (read-only /health) and use sub2api's read-only /v1/usage when available.
+const TAP_DEFAULT_PORT = 47821;
+const TAP_EVERY = 15;
+const RELAY_INFO_EVERY = 300;
 const relayKinds = {}; // origin -> 'CRS' | 'sub2api' | null
 
 // Which relay software answers at origin: CRS's /health names itself; sub2api's says only "ok" and has /setup/status.
@@ -552,33 +560,10 @@ function relayKind(origin, done) {
   });
 }
 
-// Anthropic's limit headers -> windows: 5h, Week, Opus (7d_oi), then the per-model weekly scopes. A scope
-// comes as an id only; Max and Ultra have one, for Fable (Anthropic's help center), so a lone one is named
-// Fable and any more are "Model". A plan without a 5-hour limit (a verified Ultra) sends no 5h headers.
-function unifiedWindows(h) {
-  const names = { '5h': '5h', '7d': 'Week', '7d_oi': 'Opus' }, rank = { '5h': 0, '7d': 1, '7d_oi': 2 };
-  const pre = 'anthropic-ratelimit-unified-';
-  const windows = Object.keys(h)
-    .map(k => k.match(/^anthropic-ratelimit-unified-([^-]+)-utilization$/)?.[1])
-    .filter(Boolean)
-    .sort((a, b) => (rank[a] ?? 9) - (rank[b] ?? 9))
-    .map(s => ({ label: names[s] ?? s, used: num(h[`${pre}${s}-utilization`]) * 100, resetsAt: toMs(h[`${pre}${s}-reset`]) }));
-  let scopes = null;
-  try { scopes = JSON.parse(h[`${pre}usage-scopes`] ?? 'null'); } catch (e) {}
-  const scoped = [];
-  for (const group of Object.values(scopes ?? {})) {
-    for (const x of Object.values(group ?? {})) {
-      if (num(x?.utilization) !== null) scoped.push({ label: 'Model', used: num(x.utilization) * 100, resetsAt: toMs(x.resets_at) });
-    }
-  }
-  if (scoped.length === 1) scoped[0].label = 'Fable';
-  return windows.concat(scoped);
-}
-
-// sub2api's own /v1/usage: the key's limits (5h, 1d, 7d, total), else the subscription's, else the balance.
+// sub2api's own read-only /v1/usage: the key's limits (5h, 1d, 7d, total), else the subscription's, else the balance.
 function sub2apiUsage(origin, key, done) {
   http('GET', `${origin}/v1/usage`, { Authorization: `Bearer ${key}`, Accept: 'application/json' }, null, (status, j) => {
-    if (status !== 200 || !j) return done({ status });
+    if (status !== 200 || !j) return done({ status, detail: apiError(j) });
     const share = (label, used, limit, resetsAt) => (num(limit) > 0 && num(used) !== null ? { label, used: (num(used) / num(limit)) * 100, resetsAt: toMs(resetsAt) } : null);
     const names = { '5h': '5h', '1d': 'Day', '7d': 'Week' };
     const windows = (j.rate_limits ?? []).map(r => share(names[r.window] ?? r.window, r.used, r.limit, r.reset_at));
@@ -593,45 +578,55 @@ function sub2apiUsage(origin, key, done) {
   });
 }
 
-// One check through the relay: what it is (once), then the 1-token message and its headers.
-function relayUsage(c, done) {
-  const origin = c.relay.base.match(/^https?:\/\/[^/]+/i)?.[0];
-  if (!origin) return done({ status: -1, note: 'ANTHROPIC_BASE_URL is not a web address' });
-  relayKind(origin, kind => {
-    const auth = c.relay.bearer ? { Authorization: `Bearer ${c.token}` } : { 'x-api-key': c.token };
-    http('POST', `${c.relay.base}/v1/messages`, Object.assign(auth, {
-      'anthropic-version': '2023-06-01', 'content-type': 'application/json', Accept: 'application/json',
-      'User-Agent': 'claude-cli/2.1 (external, cli)',
-    }), { model: c.relay.model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }, (status, j, h) => {
-      const plan = kind ? `${kind} relay` : 'Relay';
-      const windows = unifiedWindows(h);
-      if (windows.length) return done({ status: 200, plan, windows });
-      if (kind === 'sub2api') return sub2apiUsage(origin, c.token, done);
-      if (status === 200) return done({ status: 200, plan, windows: [], note: 'The relay passes on no plan limits' });
-      if (status === 401 || status === 403) return done({ status, note: 'The relay rejected the key in ~/.claude/settings.json' });
-      if (status === 429 || status === 0) return done({ status });
-      done({ status, note: `The relay answered ${status}` });
-    });
+function tapUsage(c, done) {
+  const state = readJSON(`${dataDir}/relay-tap-state.json`);
+  http('GET', `http://127.0.0.1:${c.tap.port}/__agents_pro_tap/health`, { Accept: 'application/json' }, null, (status, j) => {
+    const kind = j?.kind ?? state?.kind ?? c.tap.kind ?? null;
+    const plan = kind ? `${kind} relay` : 'Relay';
+    const windows = Array.isArray(state?.windows) ? state.windows : [];
+    const at = num(state?.at);
+    if (status !== 200 || !j?.ok) {
+      return done({ status: -1, passive: true, plan, windows, at, error: true, note: 'Local relay tap is not running' });
+    }
+    const note = state?.note ?? (windows.length ? null : 'Waiting for a Claude Code message');
+    done({ status: 200, passive: true, plan, windows, at, error: Boolean(state?.error), note });
   });
+}
+
+function relayPassiveInfo(c, done) {
+  const origin = c.relay.base.match(/^https?:\/\/[^/]+/i)?.[0];
+  if (!origin) return done({ status: -1, passive: true, windows: [], at: null, error: true, note: 'ANTHROPIC_BASE_URL is not a web address' });
+  relayKind(origin, kind => {
+    if (kind === 'sub2api' && c.relay.hasKey) return sub2apiUsage(origin, c.token, done);
+    const plan = kind ? `${kind} relay` : 'Relay';
+    done({ status: 200, passive: true, plan, windows: [], at: null, error: false, note: 'Set up local relay tap to read limits safely' });
+  });
+}
+
+function apiError(j) {
+  const m = j?.error?.message ?? (typeof j?.error === 'string' ? j.error : null) ?? j?.message ?? j?.detail;
+  return typeof m === 'string' && m.trim() ? m.trim().replace(/\s+/g, ' ').slice(0, 120) : null;
 }
 
 // Per agent: where it lives (found when one of these folders exists), how to read its login
 // (creds(done) -> { token, expires?, ... } or { note }), and how to ask for its limits
-// (fetch(creds, done) -> { status, plan?, windows?, note? }).
+// (fetch(creds, done) -> { status, plan?, windows?, note?, detail?, passive?, at?, error? }).
 const PROVIDERS = {
   claude: {
     dirs: ['.claude'],
-    // A relay first: ANTHROPIC_BASE_URL (not Anthropic's) with ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY in
-    // ~/.claude/settings.json is what Claude Code then uses, plan login or not. Otherwise its plan login, in the
-    // Keychain ("Claude Code-credentials"), else in ~/.claude/.credentials.json.
+    // A local relay tap or remote relay in ~/.claude/settings.json takes priority over Keychain/.credentials.json.
     creds(done) {
       const env = readJSON(`${HOME}/.claude/settings.json`)?.env ?? {};
       const base = String(env.ANTHROPIC_BASE_URL ?? '').trim().replace(/\/+$/, '');
       if (base && !/^https:\/\/api\.anthropic\.com$/i.test(base)) {
+        const loop = base.match(/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?/i);
+        const tapCfg = readJSON(`${dataDir}/relay-tap.json`);
+        if (loop) {
+          const port = Number(loop[2]) || num(tapCfg?.port) || TAP_DEFAULT_PORT;
+          return done({ token: 'tap', tap: { port, upstream: tapCfg?.upstream ?? null, kind: tapCfg?.kind ?? null }, every: TAP_EVERY, passive: true });
+        }
         const key = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
-        if (!key) return done({ note: 'Relay key not in ~/.claude/settings.json: no limits to show' });
-        const model = env.ANTHROPIC_DEFAULT_HAIKU_MODEL || env.ANTHROPIC_SMALL_FAST_MODEL || 'claude-haiku-5-5';
-        return done({ token: key, relay: { base, bearer: Boolean(env.ANTHROPIC_AUTH_TOKEN), model }, every: RELAY_EVERY });
+        return done({ token: key || 'relay', relay: { base, hasKey: Boolean(key) }, every: RELAY_INFO_EVERY });
       }
       capture('/usr/bin/security', ['find-generic-password', '-s', 'Claude Code-credentials', '-w'], text => {
         let o = null;
@@ -642,11 +637,12 @@ const PROVIDERS = {
       });
     },
     fetch(c, done) {
-      if (c.relay) return relayUsage(c, done);
+      if (c.tap) return tapUsage(c, done);
+      if (c.relay) return relayPassiveInfo(c, done);
       http('GET', 'https://api.anthropic.com/api/oauth/usage', {
         Authorization: `Bearer ${c.token}`, 'anthropic-beta': 'oauth-2025-04-20', Accept: 'application/json', 'User-Agent': 'claude-code/2.1',
       }, null, (status, j) => {
-        if (status !== 200 || !j) return done({ status });
+        if (status !== 200 || !j) return done({ status, detail: apiError(j) });
         const w = (label, x) => (x && num(x.utilization) !== null ? { label, used: num(x.utilization), resetsAt: toMs(x.resets_at) } : null);
         // A plan without a 5-hour limit (a verified Ultra) has five_hour null. Per-model weekly limits come in
         // limits[] ({ kind: "weekly_scoped", percent, resets_at, scope: { model: { display_name } } }); the
@@ -676,7 +672,7 @@ const PROVIDERS = {
       const h = { Authorization: `Bearer ${c.token}`, Accept: 'application/json' };
       if (c.account) h['ChatGPT-Account-Id'] = c.account;
       http('GET', 'https://chatgpt.com/backend-api/wham/usage', h, null, (status, j) => {
-        if (status !== 200 || !j) return done({ status });
+        if (status !== 200 || !j) return done({ status, detail: apiError(j) });
         const rl = j.rate_limit ?? {};
         const w = x => (x && num(x.used_percent) !== null ? {
           label: span(x.limit_window_seconds), used: num(x.used_percent),
@@ -732,7 +728,7 @@ const PROVIDERS = {
       http('GET', 'https://cli-chat-proxy.grok.com/v1/billing?format=credits', {
         Authorization: `Bearer ${c.token}`, 'x-xai-token-auth': 'xai-grok-cli', Accept: 'application/json',
       }, null, (status, j) => {
-        if (status !== 200 || !j) return done({ status });
+        if (status !== 200 || !j) return done({ status, detail: apiError(j) });
         const cfg = j.config ?? j;
         let used = num(cfg.creditUsagePercent);
         const spent = num(cfg.onDemandUsed?.val ?? cfg.onDemandUsed), cap = num(cfg.onDemandCap?.val ?? cfg.onDemandCap);
@@ -753,7 +749,7 @@ const PROVIDERS = {
     },
     fetch(c, done) {
       http('GET', 'https://api.kimi.com/coding/v1/usages', { Authorization: `Bearer ${c.token}`, Accept: 'application/json' }, null, (status, j) => {
-        if (status !== 200 || !j) return done({ status });
+        if (status !== 200 || !j) return done({ status, detail: apiError(j) });
         const unit = { TIME_UNIT_MINUTE: 60, TIME_UNIT_HOUR: 3600, TIME_UNIT_DAY: 86400 };
         const row = (label, d) => {
           const limit = num(d?.limit), left = num(d?.remaining);
@@ -794,21 +790,28 @@ function setUsage(on) {
 function fromCache(id) {
   const c = (readJSON(`${dataDir}/usage.json`)?.providers ?? {})[id];
   if (!c || typeof c !== 'object') return { next: 0 };
-  const checked = num(c.checked), every = num(c.every) ?? USAGE_EVERY[id];
+  const checked = num(c.checked);
+  let every = num(c.every) ?? USAGE_EVERY[id];
+  const tapInstalled = id === 'claude' && exists(`${dataDir}/relay-tap.json`);
+  let next = checked && checked <= Date.now() ? checked + every * 1000 : 0;
+  if (tapInstalled || (id === 'claude' && every > RELAY_INFO_EVERY)) {
+    every = tapInstalled ? TAP_EVERY : Math.min(every, RELAY_INFO_EVERY);
+    next = 0;
+  }
   return { found: !!c.found, plan: c.plan ?? null, windows: Array.isArray(c.windows) ? c.windows : [], at: num(c.at),
-    checked, note: c.note ?? null, error: !!c.error, every, last: checked ?? 0,
-    next: checked && checked <= Date.now() ? checked + every * 1000 : 0 };
+    checked, note: c.note ?? null, error: !!c.error, passive: !!c.passive, every, last: checked ?? 0,
+    next };
 }
 
 // What an answer without limits means, in the person's terms.
-function failure(id, status) {
-  if (status === 401 || status === 403) return `Login rejected. Run ${CLI[id]} to sign in again.`;
-  if (status === 429) return 'Rate limited, trying again later';
+function failure(id, status, detail) {
+  if (status === 401 || status === 403) return detail ? `Auth error (${status}): ${detail}` : `Login rejected. Run ${CLI[id]} to sign in again.`;
+  if (status === 429) return detail ? `Rate limited (429): ${detail}` : 'Rate limited, trying again later';
   if (status === 0) return 'No answer (offline?)';
-  return `The service answered ${status}`;
+  return detail ? `Error ${status}: ${detail}` : `The service answered ${status}`;
 }
 
-function fetchUsage(id) {
+function fetchUsage(id, manualRefresh = false) {
   const p = PROVIDERS[id], st = usage[id], now = Date.now();
   st.busy = true; st.started = now; st.last = now;
   const finish = (fields, wait) => {
@@ -819,23 +822,45 @@ function fetchUsage(id) {
   };
   p.creds(guarded(`usage ${id} login`, c => {
     if (usage[id] !== st) return;
-    // A login may set its own pace (a relay: every 15 minutes); the UI reads it to judge staleness.
+    // A login may set its own pace (passive tap: 15s); the UI reads it to judge staleness.
     const every = c.every ?? USAGE_EVERY[id];
     st.every = every;
-    if (!c.token) return finish({ note: c.note, error: false, windows: [], at: null, plan: null }, every);
+    if (!c.token) {
+      st.halted = false; st.haltedToken = null;
+      return finish({ note: c.note, error: false, passive: !!c.passive, windows: [], at: null, plan: null }, every);
+    }
+    if (!c.passive && st.halted && c.token === st.haltedToken && !manualRefresh) {
+      return finish({ busy: false }, 60);
+    }
     if (c.expires && c.expires < Date.now() + 30000) {
-      return finish({ note: `Login expired. Open ${CLI[id]} to renew it.`, error: true }, every);
+      return finish({ passive: false, note: `Login expired. Open ${CLI[id]} to renew it.`, error: true }, every);
     }
     p.fetch(c, guarded(`usage ${id}`, r => {
+      if (r.passive) {
+        st.halted = false; st.haltedToken = null; st.backoff = 0;
+        return finish({
+          passive: true,
+          windows: r.windows ?? st.windows ?? [],
+          plan: r.plan ?? st.plan ?? null,
+          at: r.at !== undefined ? r.at : st.at ?? null,
+          note: r.note ?? null,
+          error: Boolean(r.error),
+        }, every);
+      }
       if (r.status === 200 && r.windows) {
-        st.backoff = 0;
-        return finish({ windows: r.windows, plan: r.plan ?? st.plan ?? null, at: Date.now(), note: r.note ?? null, error: false }, every);
+        st.backoff = 0; st.halted = false; st.haltedToken = null;
+        return finish({ passive: false, windows: r.windows, plan: r.plan ?? st.plan ?? null, at: Date.now(), note: r.note ?? null, error: false }, every);
       }
       log(`usage ${id}: ${r.status}`);
-      if (r.note) return finish({ note: r.note, error: true }, every);
+      if (r.status === 401 || r.status === 403) {
+        st.halted = true; st.haltedToken = c.token; st.backoff = 0;
+        return finish({ passive: false, note: r.note ?? failure(id, r.status, r.detail), error: true }, 60);
+      }
+      st.halted = false; st.haltedToken = null;
+      if (r.note) return finish({ passive: false, note: r.note, error: true }, every);
       // A 429 waits longer each time (5, 10, 20, 30 minutes); other failures retry at the usual pace.
       if (r.status === 429) st.backoff = Math.min(Math.max((st.backoff || 150) * 2, 300), 1800);
-      finish({ note: failure(id, r.status), error: true }, r.status === 429 ? Math.max(st.backoff, every) : every);
+      finish({ passive: false, note: failure(id, r.status, r.detail), error: true }, r.status === 429 ? Math.max(st.backoff, every) : every);
     }));
   }));
 }
@@ -844,7 +869,7 @@ function writeUsage() {
   const providers = {};
   for (const [id, st] of Object.entries(usage)) {
     providers[id] = { found: !!st.found, plan: st.plan ?? null, windows: st.windows ?? [], at: st.at ?? null,
-      checked: st.checked ?? null, note: st.note ?? null, error: !!st.error, every: st.every ?? USAGE_EVERY[id] };
+      checked: st.checked ?? null, note: st.note ?? null, error: !!st.error, passive: !!st.passive, every: st.every ?? USAGE_EVERY[id] };
   }
   const text = JSON.stringify({ providers });
   if (text === lastUsage) return;
@@ -865,8 +890,11 @@ function usageTick() {
     if (found !== !!st.found) { st.found = found; changed = true; }
     if (!found) continue;
     if (st.busy && now - st.started > 120000) st.busy = false; // an answer that never came
-    if (asked && !st.backoff) st.next = Math.min(st.next, (st.last ?? 0) + USAGE_GAP[id] * 1000);
-    if (!st.busy && now >= st.next) fetchUsage(id);
+    if (asked && (!st.backoff || st.halted)) {
+      const gap = st.passive || (id === 'claude' && exists(`${dataDir}/relay-tap.json`)) ? 0 : USAGE_GAP[id] * 1000;
+      st.next = Math.min(st.next, (st.last ?? 0) + gap);
+    }
+    if (!st.busy && now >= st.next) fetchUsage(id, asked);
   }
   if (changed || lastUsage === null) writeUsage();
 }

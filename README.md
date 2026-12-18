@@ -37,12 +37,12 @@ The agents in both recordings are sample terminals that report their status the 
 On by default on macOS; turn it off in Settings. A `Usage` block under `Parked` shows your plan limits, one group per agent: Claude Code, Codex, Antigravity, Grok and Kimi, the ones on this Mac.
 
 - Each limit (for example `5h` and `Week`) has a bar, the share used, and the time until it resets. Bars turn amber at 70% and red at 90%. Only the limits your plan has are shown: some plans have no 5h limit (for example Codex Pro or Antigravity Free) and Kimi's newer plans have a month instead of a week. A green dot marks an agent that runs in Herdr now.
-- It checks about once a minute (Claude Code and Antigravity every 2 minutes, Claude Code through a relay every 15). The arrow on the `Usage` row checks now. The last limits are kept when you turn Usage off or quit Herdr: turning it on again shows them at once, faded with their age, and each agent is checked again only when its turn comes.
+- It checks about once a minute (Claude Code native OAuth and Antigravity every 2 minutes; local passive tap status every 15 seconds with zero upstream requests). The arrow on the `Usage` row checks now. The last limits are kept when you turn Usage off or quit Herdr: turning it on again shows them at once, faded with their age, and each agent is checked again only when its turn comes.
 - Antigravity's limits come from its own CLI, `agy usage --json` (agy 1.5.22 or later), with agy's own sign-in: the way Google supports for scripts. It shows them per model group (Gemini; Claude and GPT).
-- For the others it uses the login that each agent's own CLI keeps on this Mac. It never signs in, renews or changes that login. When a login has expired, the row says so; run that agent and it renews it.
-- Claude Code set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`): nothing on your Mac keeps a relayed login's limits, so every 15 minutes it sends that relay a 1-token message ("hi") with the same key, and reads the limits Anthropic puts in the reply's headers (`Week`, `Fable`'s own week, and `5h` when it comes). It names CRS and sub2api relays; for sub2api without those headers it reads the relay's own `/v1/usage`. Each check costs one tiny request on that account.
+- For the others it uses the login that each agent's own CLI keeps on this Mac. It never signs in, renews or changes that login. When a login has expired, the row says so; run that agent and it renews it. If an endpoint rejects the token (`401`/`403`), polling stops automatically until the token changes or you click **Check now**. Errors show in red even while cached limits remain visible.
+- Claude Code set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`): Agents Pro **never** sends synthetic messages to your relay. Instead, it includes an opt-in local passive tap (`helper/relay-tap.mjs`, requires Node.js) that listens only on `127.0.0.1` (port `47821`), respects `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` and macOS system proxy (`scutil --proxy`), and transparently forwards your real Claude Code traffic to the relay, reading `anthropic-ratelimit-unified-*` headers (`5h`, `Week`, `Fable`) and any real error messages directly from your real responses. When you aren't running Claude Code, zero requests are sent; once a cached window's reset time passes, it displays as locally reset (`0%`) until your next turn. To enable it, run `node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mjs install` and open a new Claude Code session (check with `status`; run `uninstall` to remove the LaunchAgent and restore `~/.claude/settings.json` from backup). Without the tap, `sub2api` relays still read `/v1/usage` (read-only), while CRS and generic relays show a setup hint without probing.
 - Signed in with an API key, or Codex set to a relay (`model_provider`), an agent shows no plan limits; its row says so.
-- So far Codex, Antigravity and Claude Code through a CRS relay have been checked against real accounts. Claude Code with a plan login, sub2api, Grok and Kimi follow what their services answer today, but haven't been seen working yet.
+- So far Codex, Antigravity and Claude Code through a CRS relay have been checked against real accounts; the passive local tap has also been verified against local mock relays (including proxy tunneling and error capture), live CRS `/health`, and macOS LaunchAgent lifecycle, and updates limits on live turns as Claude Code runs. Claude Code with a plan login, sub2api, Grok and Kimi follow what their services answer today, but haven't been seen working yet.
 
 ## Server badge
 
@@ -79,19 +79,19 @@ Or by hand:
    Agents Pro then draws Herdr's notices. They look the same as before, except one: while notification cards are on, Herdr's own notice for an agent ("Claude Code finished", "… needs you") closes at once, because the card already shows it. Without this line you get both. Settings says so while the line is missing.
 5. Run `herdr-app check ~/.config/herdr-app/mods/agents-pro`, then `herdr-app status` and look for `"errors": []`.
 
-To undo, set the block back to `{ "mod": "sheet-side", "props": { "part": "agents" } }`, remove the `"toast": "agents-pro"` line, and delete the `agents-pro` folder.
+To undo, first run `node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mjs uninstall` if you installed the optional local relay tap (so `~/.claude/settings.json` is restored), then set the block back to `{ "mod": "sheet-side", "props": { "part": "agents" } }`, remove the `"toast": "agents-pro"` line, and delete the `agents-pro` folder.
 
 ## Before you install
 
 Mods run as trusted code, so here is what this one does:
 
-- The list makes no network requests. Only Usage goes online, and it is on by default (turn it off in Settings before the first check if you don't want this): the script asks `api.anthropic.com`, `chatgpt.com`, `cli-chat-proxy.grok.com` and `api.kimi.com` for your plan limits, each with that agent's own login, and runs `agy usage --json` for Antigravity's. If Claude Code is set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`), it asks that relay instead, with the key from that file: its `/health` (and sub2api's `/setup/status` and `/v1/usage`), and every 15 minutes a 1-token message, which uses a little of that account's quota. The key goes only to the relay Claude Code already sends it to.
+- The list makes no network requests. Only Usage goes online, and it is on by default (turn it off in Settings before the first check if you don't want this): the script asks `api.anthropic.com` (native OAuth only), `chatgpt.com`, `cli-chat-proxy.grok.com` and `api.kimi.com` for your plan limits, each with that agent's own login, and runs `agy usage --json` for Antigravity's. If Claude Code is set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`), it **never** sends `/v1/messages` requests: it only sends read-only `GET /health` (and for `sub2api`, `/setup/status` and `/v1/usage`), or reads passive state recorded by the opt-in local tap (`helper/relay-tap.mjs`) from your own real Claude Code traffic.
 - To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses. To park one it calls `hc label <terminal> agents-pro.parked=1`; moving it back removes that label.
 - For the server badge (always on, any platform), the mod runs `/bin/sh -c 'ps …; lsof …; ps …'` through `exec`, every 10 seconds while the window shows, on each machine that has agents (remote ones through Herdr), and `hc get <terminal> --json` for each agent's process id. The last `ps` reads the command lines of the listening programs only, for the tooltip; they stay on your screen. Both only read. There is no switch for it.
 - With notifications, the global shortcut and Usage off, the list runs only the server badge's `ps` and `lsof` and `hc get`, and writes only its own `localStorage` (state-change times, folded helpers, pending pins, whether the Parked folder and the Usage block are open).
 - Notifications and the global shortcut are off until you turn them on; Usage is on until you turn it off. On macOS, while any of them is on, the mod runs `helper/helper.js` (so, by default, as soon as the list first shows), a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). For the script, the mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, brings Herdr forward, and runs Herdr's own CLI. For Usage it also reads the agents' logins: `~/.codex/auth.json`, `~/.grok/auth.json`, `~/.kimi-code/` or `~/.kimi/credentials/kimi-code.json`, and Claude Code's Keychain item (through `/usr/bin/security`) or `~/.claude/.credentials.json`; and, for relays, the `env` of `~/.claude/settings.json` and the top of `~/.codex/config.toml`. It never writes them. For Antigravity it runs `agy usage --json` (with auto-update off for that run). It exits when all three are off or Herdr quits. It needs no Accessibility permission.
 - As your layout's toast mod, it draws Herdr's notices the way the shipped `toast` mod does. It hides only an agent's own notice, and only while notification cards are on and the script runs; to check that the script runs, it uses `/bin/kill -0`.
-- It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`, Usage's last limits (`usage.json`) included.
+- It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`, Usage's last limits (`usage.json`) included. Only if you explicitly run `node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mjs install`, it installs a `127.0.0.1` Node.js LaunchAgent (`~/Library/LaunchAgents/dev.herdr.agents-pro.relay-tap.plist`), backs up `~/.claude/settings.json` to `data/agents-pro/claude-settings.json.bak`, sets `env.ANTHROPIC_BASE_URL` to `http://127.0.0.1:47821`, and ensures `127.0.0.1`/`localhost` are included in any existing `NO_PROXY`/`no_proxy` env entry (`uninstall` removes the LaunchAgent and restores `env.ANTHROPIC_BASE_URL`).
 - Changing a "Shortcuts in Herdr" key rewrites only that key's line in `~/.config/herdr-app/keys.json`; it saves the old file as `data/agents-pro/keys.json.bak` first, and refuses a key you already use.
 
 ## Notes
@@ -169,12 +169,12 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 在 macOS 上默认开启，可以在设置里关掉。开启时，`Parked` 下面多出一块 `Usage`，显示套餐额度。按 agent 分组：Claude Code、Codex、Antigravity、Grok、Kimi，只显示这台 Mac 上有的。
 
 - 每项额度（例如 `5h`、`Week`）有一根进度条、已用比例和距离重置的时间。用到 70% 变黄，90% 变红。只显示你的套餐实际有的额度：有的套餐没有 5h 额度（例如 Codex Pro、Antigravity Free），Kimi 的新套餐没有周额度，改为月额度。正在 Herdr 里运行的 agent，名字后面有一个绿点。
-- 大约每分钟查一次。Claude Code 和 Antigravity 每 2 分钟查一次，走中转的 Claude Code 每 15 分钟查一次。点 `Usage` 行上的箭头，马上查一次。关掉 Usage 或退出 Herdr 时，最近一次的额度会保留。再打开时，它马上显示这些额度，变淡并标出是多久前查的；每个 agent 到了自己的间隔才重新查。
+- 大约每分钟查一次。Claude Code（原生登录）和 Antigravity 每 2 分钟查一次；如果装了本地中转旁路监听，每 15 秒读一次本地状态文件，**不向中转发额外请求**。点 `Usage` 行上的箭头，马上查一次。关掉 Usage 或退出 Herdr 时，最近一次的额度会保留。再打开时，它马上显示这些额度，变淡并标出是多久前查的；每个 agent 到了自己的间隔才重新查。
 - Antigravity 的额度来自它自己的命令行：`agy usage --json`（agy 1.5.22 或更新），用 agy 自己的登录。这是 Google 支持脚本使用的方式。额度按模型分组显示：Gemini；Claude and GPT。
-- 其他 agent，它用各自命令行在这台 Mac 上保存的登录信息。它不登录，不续期，也不改动这些登录信息。登录过期时，这一组会提示；运行一次那个 agent，它会自己续期。
-- Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`），这台 Mac 上没有地方保存中转登录的额度。所以脚本每 15 分钟用同一个 key 给那台中转发一条 1 token 的消息（"hi"），从回复的响应头里读出 Anthropic 给的额度：`Week`、Fable 单独的周额度 `Fable`，有时还有 `5h`。脚本能认出 CRS 和 sub2api；sub2api 不带这些响应头时，改读它自己的 `/v1/usage`。每查一次，都会在那个账号上用掉一次很小的请求。
+- 其他 agent，它用各自命令行在这台 Mac 上保存的登录信息。它不登录，不续期，也不改动这些登录信息。登录过期时，这一组会提示；运行一次那个 agent，它会自己续期。如果接口返回 `401`/`403` 认证拒绝，脚本会自动停止轮询，直到凭据变化或你手动点刷新。接口或账号报错时，即使保留缓存进度条也会用红字显示报错详情。
+- Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`）：Agents Pro **不会**再向中转发任何假消息探针。它提供一个可选的本地透明旁路监听（`helper/relay-tap.mjs`，需 Node.js），仅监听 `127.0.0.1:47821`，支持环境变量和 macOS 系统代理（`scutil --proxy`）下的 HTTPS `CONNECT` 转发，原样转发你本机真实 Claude Code 的请求，并从真实响应头和真实报错体里被动抄录 `Week`、`Fable`、`5h` 以及账号受限/异常提示；不用 Claude Code 时发出 0 个请求，窗口过了重置时间后本地自动显示为已重置（`0%`）。开启命令：`node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mjs install`，然后新开 Claude Code 会话即可生效（可用 `status` 查看状态，`uninstall` 可移除 LaunchAgent 并还原 `~/.claude/settings.json`）。未装本地监听时，`sub2api` 仍通过只读 `/v1/usage` 读额度，CRS 与通用中转则提示安装本地监听，不发探测请求。
 - 用 API key 登录的 agent，以及走中转（设了 `model_provider`）的 Codex，不显示套餐额度，这一组会说明。
-- 目前 Codex、Antigravity、走 CRS 中转的 Claude Code 用真实账号验证过。用订阅登录的 Claude Code、sub2api、Grok、Kimi 按各家服务现在的返回格式实现，还没有见过成功返回。
+- 目前 Codex、Antigravity、走 CRS 中转的 Claude Code 用真实账号验证过；本地旁路监听已通过本地 mock 服务（含代理转发与错误识别）、CRS `/health` 与 macOS LaunchAgent 启停验证，会在真实 Claude Code 对话响应时自动更新额度。用订阅登录的 Claude Code、sub2api、Grok、Kimi 按各家服务现在的返回格式实现，还没有见过成功返回。
 
 ## 服务徽标
 
@@ -212,15 +212,16 @@ and use it for the agents block of my sidebar layout and as that layout's toast 
 5. 运行 `herdr-app check ~/.config/herdr-app/mods/agents-pro`，再运行 `herdr-app status`，确认结果里有 `"errors": []`。
 
 卸载方法：
-1. 把这个块改回 `{ "mod": "sheet-side", "props": { "part": "agents" } }`。
-2. 删掉 `"toast": "agents-pro"` 这一行。
-3. 删除 `agents-pro` 文件夹。
+1. 如果之前开启了可选的本地旁路监听，先运行 `node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mjs uninstall` 还原 `~/.claude/settings.json`。
+2. 把这个块改回 `{ "mod": "sheet-side", "props": { "part": "agents" } }`。
+3. 删掉 `"toast": "agents-pro"` 这一行。
+4. 删除 `agents-pro` 文件夹。
 
 ## 安装前须知
 
 Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 
-- 列表本身不联网。只有 Usage 会让脚本联网，而 Usage 默认开启。不想联网的话，在第一次查询之前到设置里关掉它。联网时：它向 `api.anthropic.com`、`chatgpt.com`、`cli-chat-proxy.grok.com`、`api.kimi.com` 查询套餐额度，每家用该 agent 自己的登录信息；Antigravity 的额度通过运行 `agy usage --json` 获取。Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`），脚本改为询问那台中转，用该文件里的 key：请求它的 `/health`（sub2api 还有 `/setup/status` 和 `/v1/usage`），并每 15 分钟发一条 1 token 的消息，这会用掉那个账号的一点额度。key 只发给 Claude Code 本来就在用的那台中转。
+- 列表本身不联网。只有 Usage 会让脚本联网，而 Usage 默认开启。不想联网的话，在第一次查询之前到设置里关掉它。联网时：它向 `api.anthropic.com`（仅原生登录）、`chatgpt.com`、`cli-chat-proxy.grok.com`、`api.kimi.com` 查询套餐额度，每家用该 agent 自己的登录信息；Antigravity 的额度通过运行 `agy usage --json` 获取。Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`），脚本**绝不**发 `/v1/messages` 请求：只会发只读的 `GET /health`（以及 `sub2api` 的 `/setup/status` 和 `/v1/usage`），或在安装可选的本地旁路监听（`helper/relay-tap.mjs`）后，直接被动读取你真实使用 Claude Code 时留下的本地状态文件。
 - 置顶 agent 时，它调用 `hc label <terminal> herdr.pinned=1`。Herdr 自带的置顶功能用的也是这个标签。把 agent 收进 Parked 时，它调用 `hc label <terminal> agents-pro.parked=1`；移回列表时删掉这个标签。
 - 为了服务徽标（一直开启，所有平台），mod 通过 `exec` 运行 `/bin/sh -c 'ps …; lsof …; ps …'`：窗口显示时每 10 秒一次，在每台有 agent 的机器上运行（远程机器通过 Herdr）。它还用 `hc get <terminal> --json` 取得每个 agent 的进程号。最后那次 `ps` 只读取在监听端口的程序的命令行，用于悬停提示，只显示在你的屏幕上。这些都只读。它没有开关。
 - 通知、全局快捷键和 Usage 都关掉时，列表只运行服务徽标的 `ps`、`lsof` 和 `hc get`，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择、还没生效的置顶，以及 Parked 文件夹和 Usage 块是否展开。
@@ -232,7 +233,7 @@ Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
   - 三项都关掉，或 Herdr 退出时，脚本会自己退出。
   - 不需要「辅助功能」权限。
 - 作为布局的通知 mod 时，它按 Herdr 自带 `toast` mod 的样子显示 Herdr 的通知。它只隐藏 agent 自己的通知，而且只在通知卡片打开、脚本在运行时隐藏。检查脚本是否在运行时，它用 `/bin/kill -0`。
-- 设置和脚本的文件放在 `~/.config/herdr-app/data/agents-pro/`，包括 Usage 最近一次查到的额度（`usage.json`）。
+- 设置和脚本的文件放在 `~/.config/herdr-app/data/agents-pro/`，包括 Usage 最近一次查到的额度（`usage.json`）。只有当你显式运行 `node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mjs install` 时，才会写入 `~/Library/LaunchAgents/dev.herdr.agents-pro.relay-tap.plist` 运行仅监听 `127.0.0.1` 的 Node.js 代理、把 `~/.claude/settings.json` 备份到 `data/agents-pro/claude-settings.json.bak`、把 `env.ANTHROPIC_BASE_URL` 改为 `http://127.0.0.1:47821`，并在已有 `NO_PROXY`/`no_proxy` 时补上 `127.0.0.1`/`localhost`（运行 `uninstall` 可移除 LaunchAgent 并还原 `env.ANTHROPIC_BASE_URL`）。
 - 修改「Herdr 内快捷键」时，只改写 `~/.config/herdr-app/keys.json` 里对应的那一行。改写前，原文件先另存为 `data/agents-pro/keys.json.bak`。你已经在用的键，它不会占用。
 
 ## 说明

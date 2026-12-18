@@ -1,8 +1,10 @@
 // agents-pro/usage.js: the Usage block at the bottom of the Agents list, under Parked.
 // Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi, one group per agent, as the helper last fetched
 // them (data/agents-pro/usage.json). On by default, until the person turns Usage off in Settings; macOS only.
-// Updated: 2026-12-17 16:56
-// Version: 1.6
+// Updated: 2026-12-18 11:42
+// Version: 2.1
+// 2.1: passive relay tap display: always show error notes in red even when cached bars remain, fade bars on
+//      error, treat expired passive windows as locally reset, and distinguish passive tap stale/tooltip text.
 // 1.6: comment only: Usage is on by default (alerts.js 2.2).
 // 1.5: checks the switch and usage.json every 0.5 s (was 2 s), so the block comes and goes with the Settings
 //      switch; usage.json stays as a cache while Usage is off, so turning it on shows the last limits at once.
@@ -29,8 +31,9 @@ const ICONS = { claude: "icons/claude.svg", codex: "icons/codex.svg", antigravit
 const TINTED = new Set(["grok"]);
 // The status colors of the list: green, amber from 70% used, red from 90%.
 const LEVEL = { ok: "#6B9A7A", warm: "#D4A036", hot: "#E63946" };
-// Limits older than this (or than the agent's pace plus a minute, if longer) show their age and fade.
+// Limits older than this (or than the agent's pace plus a minute, if longer; 15m for passive tap) fade.
 const STALE = 5 * 60000;
+const PASSIVE_STALE = 15 * 60000;
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const levelOf = used => (used >= 90 ? LEVEL.hot : used >= 70 ? LEVEL.warm : LEVEL.ok);
@@ -119,26 +122,38 @@ export class UsagePanel {
   }
 
   // One limit: its name, a bar of the share used, the share, and the time left until it resets.
-  bar(t, id, i, w, now, stale) {
-    const used = clamp(w.used);
+  bar(t, id, i, w, now, faded, passive) {
+    const expired = Boolean(passive && w.resetsAt && w.resetsAt <= now);
+    const used = expired ? 0 : clamp(w.used);
     const left = w.resetsAt ? w.resetsAt - now : null;
+    const dimRow = faded || expired;
+    const tip = expired
+      ? `${w.group ? `${w.group} ` : ""}${w.label}: reset ${clock(w.resetsAt)} (updates on next turn)`
+      : `${w.group ? `${w.group} ` : ""}${w.label}: ${Math.round(used)}% used${w.resetsAt ? `, resets ${clock(w.resetsAt)}` : ""}`;
     return h_flex().id(`agents-usage-${id}-${i}`).h(18).pl(29).pr(8).gap(6).flex_none().items_center().text_size(11)
-      .tooltip(`${w.group ? `${w.group} ` : ""}${w.label}: ${Math.round(used)}% used${w.resetsAt ? `, resets ${clock(w.resetsAt)}` : ""}`)
+      .tooltip(tip)
       .child(div().w(40).flex_none().truncate().text_color(t.dim).child(w.label))
       .child(div().flex_1().min_w(0).h(4).rounded_full().bg(t.border).overflow_hidden()
-        .child(div().h_full().w(`${used}%`).rounded_full().bg(levelOf(used)).when(stale, el => el.opacity(0.5))))
-      .child(div().w(30).flex_none().text_right().text_color(stale ? t.dim : t.foreground).child(`${Math.round(used)}%`))
-      .child(div().w(42).flex_none().text_right().text_color(t.dim).child(left === null ? "" : left <= 0 ? "now" : until(left)));
+        .child(div().h_full().w(`${used}%`).rounded_full().bg(levelOf(used)).when(dimRow, el => el.opacity(0.5))))
+      .child(div().w(30).flex_none().text_right().text_color(dimRow ? t.dim : t.foreground).child(`${Math.round(used)}%`))
+      .child(div().w(42).flex_none().text_right().text_color(t.dim)
+        .child(left === null ? "" : expired ? "reset" : left <= 0 ? "now" : until(left)));
   }
 
   // One agent: icon, name, plan, a green dot while it runs in Herdr, the age of stale limits; its limits;
   // and a note when it has no limits to show or the last check failed.
   block(t, id, p, live, now) {
-    const stale = Boolean(p.at) && now - p.at > Math.max(STALE, (Number(p.every) || 0) * 1000 + 60000);
+    const passive = Boolean(p.passive);
+    const stale = Boolean(p.at) && (passive
+      ? now - p.at > PASSIVE_STALE
+      : now - p.at > Math.max(STALE, (Number(p.every) || 0) * 1000 + 60000));
+    const faded = stale || Boolean(p.error);
     const windows = p.windows ?? [];
     const relay = /relay$/i.test(String(p.plan ?? ""));
     const plan = div().id(`agents-usage-${id}-plan`).min_w(0).truncate().text_size(11).text_color(t.dim).child(capital(String(p.plan)))
-      .when(relay, el => el.tooltip("Checked through the relay every 15 minutes, with a 1-token message"));
+      .when(relay, el => el.tooltip(passive
+        ? "Read passively from Claude Code responses through the local tap (no extra requests)"
+        : "Read-only relay status (no extra messages sent)"));
     const head = h_flex().h(24).px(8).gap(7).flex_none().items_center()
       .child(this.icon(id, t))
       .child(div().flex_none().text_size(12.5).text_color(t.foreground).child(NAMES[id]))
@@ -151,12 +166,12 @@ export class UsagePanel {
     const lines = windows.flatMap((w, i) => [
       ...(w.group && w.group !== windows[i - 1]?.group
         ? [div().pl(29).pr(8).pt(i ? 2 : 0).h(16).flex_none().text_size(10.5).text_color(t.dim).truncate().child(w.group)] : []),
-      this.bar(t, id, i, w, now, stale),
+      this.bar(t, id, i, w, now, faded, passive),
     ]);
     return v_flex().pb(4).flex_none().child(head)
       .children(lines)
       .when(Boolean(p.note), el => el.child(div().pl(29).pr(8).text_size(11).line_height("15px")
-        .text_color(p.error && !windows.length ? t.blocked ?? LEVEL.hot : t.dim).child(p.note)));
+        .text_color(p.error ? t.blocked ?? LEVEL.hot : t.dim).child(p.note)));
   }
 
   rows(t) {
@@ -167,9 +182,11 @@ export class UsagePanel {
     const live = id => KEYS[id].some(k => running.has(k));
     // Agents running in Herdr first, then the rest, each in ORDER.
     const ids = ORDER.filter(id => all[id]?.found).sort((a, b) => Number(live(b)) - Number(live(a)));
-    const worst = ids.flatMap(id => (all[id].windows ?? []).map(w => clamp(w.used)))
-      .reduce((top, v) => (top === null || v > top ? v : top), null);
     const now = Date.now();
+    const worst = ids.flatMap(id => {
+      const p = all[id];
+      return (p.windows ?? []).map(w => (p.passive && w.resetsAt && w.resetsAt <= now ? 0 : clamp(w.used)));
+    }).reduce((top, v) => (top === null || v > top ? v : top), null);
     const check = h_flex().id("agents-usage-refresh").size(20).flex_none().items_center().justify_center().rounded(5)
       .tooltip("Check now")
       .when(this.waiting, el => el.opacity(0.4))

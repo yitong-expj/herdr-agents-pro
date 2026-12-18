@@ -1,8 +1,9 @@
 // agents-pro/settings.js: the Settings dialog behind the gear in the Agents header.
 // Turns notification cards, the global shortcut and Usage on or off, and records the shortcuts: the global one
 // (any app) and the two in-app ones (Herdr in front), each group marked with where it works.
-// Updated: 2026-12-17 18:18
-// Version: 3.8
+// Updated: 2026-12-18 11:42
+// Version: 4.1
+// 4.1: update Usage description for the passive local relay tap (no synthetic relay probe messages).
 // 3.8: the note at the bottom is one short sentence.
 // 3.7: no "Web servers" group: the badge is always on; the note at the bottom no longer mentions it.
 // 3.6: shorter "Web servers" text, so it stays on two lines in the dialog.
@@ -318,7 +319,7 @@ export class Settings {
         null,
         v_flex().gap(6).children(APP_SHORTCUTS.map(name => this.appRow(t, p, name)))))
       .child(this.section(t, "Usage", null,
-        "Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi under the list, checked about once a minute (through a relay, every 15).",
+        "Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi under the list (for a Claude relay, read passively through the local tap).",
         this.toggle(t, "agents-pro-usage", p.usage, () => setPref("usage", !p.usage))))
       .when(Boolean(problem), el => el.child(div().text_size(12).line_height("17px").text_color(t.blocked ?? "#E63946").child(problem)))
       .child(div().text_size(11.5).line_height("16px").text_color(t.dim)
