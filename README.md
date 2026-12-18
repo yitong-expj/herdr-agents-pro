@@ -15,10 +15,20 @@ The agent that needs you is on top, then the ones that finished while you were a
 - **Inbox order**: waiting > unread done > running > read done. Inside one state, the most recent change comes first. Pinned agents stay on top.
 - **Unread mark**: an agent that finished while you were looking elsewhere keeps a small red dot on its check mark. The dot goes away when you focus that agent. This is Herdr's own `done` → `idle` change; the mod keeps no read state of its own.
 - **Your keys follow the list**: `agent.next`, `agent.prev` and `agent.select` use the order you see. `agent.select {"index":1}` always jumps to the top row.
-- **Readable rows**: a status mark (breathing ring when waiting, turning pixel ring when running, check when done), the agent's icon on a brand-colored tile, the space name, a badge with the machine name for remote agents, a teal globe when the agent has started a server, the session title, and the time in the current state.
+- **Readable rows**: a status mark (breathing ring when waiting, turning pixel ring when running, check when done), the agent's icon on a brand-colored tile, the space name, a badge with the machine name for remote agents, a teal globe when the agent has started a server, the session title or status details, and the time in the current state.
 - **Every agent Herdr knows**: icons come from Herdr's own program table, so new agents get their icon without an update. 16 agents have a brand color; black-and-white brands and unknown agents use a neutral tile.
 - **Parked folder**: hover a row and click the box icon to park an agent you aren't following for now. Parked agents leave the list for the `Parked` row at its bottom (always there, `Parked 0` when empty); click it to show or hide them. They stay there until you move them back (the same button). The `Parked` row shows the most urgent state inside, and turns red when a parked agent needs you.
 - Keeps the shipped list's features: pins, sub-agent (helper) trees, "Grouped by space" sort, and the narrow icon rail.
+
+### Agent messages and session titles
+
+Local and remote agents follow the same title rules. Install Agents Pro only in the Herdr desktop app that shows the list. No changes to agents or remote machines are needed for this feature.
+
+A custom pane name takes priority, followed by a custom tab name if only one agent uses that tab. Next come the agent’s latest status message (`report.msg`), reported title (`report.title`), reason for waiting and terminal title. Messages can include reply excerpts. The list strips common formatting and short acknowledgments and limits report text to 120 characters. When a report clears, the previous message disappears.
+
+When the list sees a Codex turn finish, the gray line and tooltip can show the opening sentence of the reply, up to 64 characters. Manual names and native reports still take priority. This excerpt comes before the terminal title. It clears on the next turn. Cards keep the original title rules. A visible work marker can identify an answer even after the question scrolls away. For longer answers, the list can follow the text as it appears and check it again at completion. Fast output, scrolling, a hidden window or a custom footer may prevent extraction. The list does not backfill turns completed before installation or reload.
+
+For Codex, the gray line can show **Tasks 3/5 · 69% ctx** or **GPT-6.3-Astra · high · 69% ctx** when there is no useful title. `ctx` is the share of the conversation context in use. Plan limits stay in Usage. Which fields appear depends on the terminal title and status line. Hidden or customized status lines may provide none. The last choices are a distinctive Git branch and the agent name alone. Internal terminal IDs are omitted.
 
 ## Cards and ⌃⌥O (macOS)
 
@@ -85,6 +95,9 @@ To undo, first run `node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mj
 
 Mods run as trusted code, so here is what this one does:
 
+- **Codex reply excerpts** can expose private text in the sidebar, including when sharing your screen. While the Herdr window is visible, the list can read up to 24 rows from the bottom of each working Codex terminal every 800 ms. When following a candidate sentence, that limit increases to 64 rows to handle fast output. On completion it may check up to 64 rows once, even if the window is hidden. These reads can include prompts and other visible output. During generation it keeps a candidate sentence and temporary numeric fingerprints of text lines in memory to check that successive screens overlap. Only the current excerpt remains after the check. It never writes this excerpt to disk or passes it to notification cards. It does not request scrollback or open session files.
+- For Codex rows without a useful title, the mod checks the second-to-last row in Herdr’s attached terminal view for task progress, model, reasoning effort and context use. The list refreshes these fields every three seconds while visible. A notification may check the row when it is created. The mod discards the raw line, does not scan chat history or read agent databases, and runs no extra commands for this.
+- Agent messages may contain reply text. If you enable cards, that text can appear over other apps. The card summary passes through a local JSON file in `data/agents-pro/inbox/` that the helper removes when it processes the card. The list keeps no message history.
 - The list makes no network requests. Only Usage goes online, and it is on by default (turn it off in Settings before the first check if you don't want this): the script asks `api.anthropic.com` (native OAuth only), `chatgpt.com`, `cli-chat-proxy.grok.com` and `api.kimi.com` for your plan limits, each with that agent's own login, and runs `agy usage --json` for Antigravity's. If Claude Code is set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`), it **never** sends `/v1/messages` requests: it only sends read-only `GET /health` (and for `sub2api`, `/setup/status` and `/v1/usage`), or reads passive state recorded by the opt-in local tap (`helper/relay-tap.mjs`) from your own real Claude Code traffic.
 - To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses. To park one it calls `hc label <terminal> agents-pro.parked=1`; moving it back removes that label.
 - For the server badge (always on, any platform), the mod runs `/bin/sh -c 'ps …; lsof …; ps …'` through `exec`, every 10 seconds while the window shows, on each machine that has agents (remote ones through Herdr), and `hc get <terminal> --json` for each agent's process id. The last `ps` reads the command lines of the listening programs only, for the tooltip; they stay on your screen. Both only read. There is no switch for it.
@@ -137,7 +150,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
   - 状态标记：等你处理时是呼吸的圆环，运行中是转动的像素圈，完成时是对勾。
   - 品牌色底块上的 agent 图标。
   - 空间名。远程 agent 的空间名后面还有一个机器名徽标；agent 开了服务时，再跟一个青色的小地球。
-  - 会话标题。
+  - 会话标题或状态信息。
   - 停留在当前状态的时长。
 - **Herdr 认得的 agent 都支持**：图标直接取自 Herdr 自带的程序表。Herdr 以后新增 agent，图标会自动出现，不用更新这个 mod。有 16 种 agent 配了品牌色。标志只有黑白的品牌，以及 Herdr 新增的 agent，用中性底块。
 - **Parked 文件夹**：暂时不跟进的 agent，可以收进文件夹。
@@ -147,6 +160,16 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
   - 收进去的 agent 不会自己出来。要移回列表，再点一次同一个按钮。
   - `Parked` 行显示里面最急的状态。里面有 agent 等你时，这一行变红。
 - **保留 Herdr 自带列表的功能**：置顶、子 agent 树、「按空间分组」排序和窄栏图标模式都还在。
+
+### Agent 消息和会话标题
+
+只需在显示列表的 Herdr 桌面端安装 Agents Pro。会话标题功能对本机和远程 agent 都生效，无需修改 agent 配置，也无需在远程机器上安装任何组件。
+
+侧栏灰字、悬停提示和通知卡片优先显示自定义窗格名称。标签页里只有一个 agent 时，第二选择是自定义标签页名称。接着依次尝试最新状态消息（`report.msg`）、上报标题（`report.title`）、等待原因和终端标题。等待原因包括「等待授权」「等待回答」「等待登录」。状态消息可能包含回复片段。列表会去掉常见格式标记和简单应答语，上报内容最多显示 120 个字符。agent 清除消息后，列表不再显示上一条。
+
+当列表观察到 Codex 完成一轮回复时，灰字和悬停提示会尝试显示回复首句，最多 64 个字符。手动名称和原生报告仍然优先。摘录排在终端标题之前。下一轮开始时清除摘录。通知卡片沿用原有规则。即使问题已经滚出屏幕，列表也能根据工作耗时标记识别回复。对于长回复，列表会尝试在生成时捕获首句，等回合结束后核对正文。输出过快、查看历史、窗口被遮挡或自定义状态栏都可能导致提取失败。安装或重新加载前已完成的回合不会补读。
+
+Codex 没有可用摘录或标题时，灰字会优先显示任务进度，例如 **Tasks 3/5 · 69% ctx**。没有进度时可以显示 **GPT-6.3-Astra · high · 69% ctx**。`ctx` 表示本次对话已经使用的上下文比例。套餐额度仍在 Usage 中显示。实际可显示的字段取决于 Codex 的终端标题和状态栏。隐藏或自定义状态栏后，可能无法识别这些字段。最后两项选择是能区分会话的 Git 分支名和 agent 名称。列表不再附加内部终端编号。
 
 ## 通知卡片和 ⌃⌥O（macOS）
 
@@ -221,6 +244,9 @@ and use it for the agents block of my sidebar layout and as that layout's toast 
 
 Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 
+- **Codex 回复摘录可能在侧栏显示私密内容。** 共享屏幕时请留意。Herdr 窗口可见时，列表每 800 毫秒最多读取一次各个工作中的 Codex 终端屏幕底部 24 行。找到候选首句后，为了跟上快速输出，读取上限提高到 64 行。回合结束后，即使窗口不可见，也可能再读取一次底部最多 64 行。其中可能包含用户输入和其他可见输出。生成过程中，列表在内存中暂存候选首句和用于核对正文行的数字指纹。核对结束后只保留本轮摘录。列表不把摘录写入文件或传给通知卡片，不请求屏幕以外的历史行，也不打开会话文件。
+- Codex 缺少可用摘录或标题时，mod 会通过 Herdr 读取对应终端视图的倒数第二行，仅提取任务进度、模型、推理强度和上下文用量。窗口可见时列表每 3 秒刷新一次。生成通知卡片时也可能读取这一行。mod 不保留原始行，不扫描聊天历史，不读取 agent 数据库，也不为此执行额外命令。
+- 状态消息可能包含回复内容。打开通知卡片后，这些内容可能出现在其他应用上方。卡片摘要会经由本地 `data/agents-pro/inbox/` 中的 JSON 文件传给 helper。helper 处理卡片时删除该文件。列表不保存消息历史。
 - 列表本身不联网。只有 Usage 会让脚本联网，而 Usage 默认开启。不想联网的话，在第一次查询之前到设置里关掉它。联网时：它向 `api.anthropic.com`（仅原生登录）、`chatgpt.com`、`cli-chat-proxy.grok.com`、`api.kimi.com` 查询套餐额度，每家用该 agent 自己的登录信息；Antigravity 的额度通过运行 `agy usage --json` 获取。Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`），脚本**绝不**发 `/v1/messages` 请求：只会发只读的 `GET /health`（以及 `sub2api` 的 `/setup/status` 和 `/v1/usage`），或在安装可选的本地旁路监听（`helper/relay-tap.mjs`）后，直接被动读取你真实使用 Claude Code 时留下的本地状态文件。
 - 置顶 agent 时，它调用 `hc label <terminal> herdr.pinned=1`。Herdr 自带的置顶功能用的也是这个标签。把 agent 收进 Parked 时，它调用 `hc label <terminal> agents-pro.parked=1`；移回列表时删掉这个标签。
 - 为了服务徽标（一直开启，所有平台），mod 通过 `exec` 运行 `/bin/sh -c 'ps …; lsof …; ps …'`：窗口显示时每 10 秒一次，在每台有 agent 的机器上运行（远程机器通过 Herdr）。它还用 `hc get <terminal> --json` 取得每个 agent 的进程号。最后那次 `ps` 只读取在监听端口的程序的命令行，用于悬停提示，只显示在你的屏幕上。这些都只读。它没有开关。

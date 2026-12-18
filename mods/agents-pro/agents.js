@@ -2,8 +2,13 @@
 // Order: waiting (blocked) > unread done > running (working) > read done (idle); same state: latest change first.
 // Unread = Herdr's own "done" (finished while you were not looking); Herdr turns it into "idle" once you look.
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-17 18:09
-// Version: 4.2
+// Updated: 2026-12-18 23:49
+// Version: 5.5
+// 5.5: sample visible-window Codex work every other reply timer tick.
+// 5.4: capture one bounded Codex reply preview after an observed completion.
+// 5.3: refresh parsed Codex footer fields for visible rows every three seconds.
+// 5.2: reuse the terminal snapshot for agent messages in rows and tooltips.
+// 5.1: use per-pane session titles in rows and tooltips, including the narrow rail.
 // 4.2: the web-server badge is the globe alone (no port), however many ports; its tooltip has one line per
 //      port with the address and the command that serves it.
 // 4.1: a web-server badge after the project name (globe and ":5173", "+1" for more) when the agent or one
@@ -25,7 +30,10 @@
 
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { agents, terminals, terminalRows, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { FooterCache } from "./codex-status.js";
+import { CodexReplies } from "./codex-replies.js";
+import { titleResolver } from "./titles.js";
 
 // Status colors
 const PB = { blocked: "#E63946", working: "#D4A036", done: "#6B9A7A" };
@@ -47,42 +55,6 @@ const BRANDS = {
 const brandOf = a => BRANDS[a.app] ?? BRANDS[a.program?.key] ?? null;
 const urgency = status => rank[status] ?? 0;
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
-
-// Keep the same title rules as the shipped Agents list. Notification cards use them too.
-export const cleanTitle = s => clean(s);
-const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
-
-function labelsFor(list) {
-  const leads = new Map();
-  for (const pane of panes()) {
-    if (!pane.terminal) continue;
-    const lead = leads.get(pane.tab);
-    if (!lead || (!lead.program?.agent && (pane.program?.agent || (!lead.focused && pane.focused)))) leads.set(pane.tab, pane);
-  }
-  const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
-  const counts = new Map();
-  for (const a of list) counts.set(a.tab, (counts.get(a.tab) ?? 0) + 1);
-  const labels = new Map();
-  const seen = new Map();
-  for (const a of list) {
-    const tab = tabs.get(a.tab);
-    const many = counts.get(a.tab) > 1;
-    const lead = many ? a : leads.get(a.tab);
-    const program = lead?.program?.name;
-    const live = clean(lead?.title);
-    const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-    const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
-    const label = tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name || "";
-    const detail = /^\d+$/.test(label) ? null : label;
-    const key = JSON.stringify([a.space_name, detail]);
-    seen.set(key, (seen.get(key) ?? 0) + 1);
-    labels.set(a.address, { label, detail, key });
-  }
-  for (const entry of labels.values()) {
-    if (entry.detail === null && seen.get(entry.key) > 1) entry.detail = entry.label;
-  }
-  return labels;
-}
 
 function age(ms) {
   const minutes = Math.floor(ms / 60000);
@@ -175,6 +147,18 @@ export class AgentList {
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
 
+    this.footers = new FooterCache(terminalRows);
+    this.replies = new CodexReplies(terminalRows);
+    let sampleTick = false;
+    if (persist) cx.timer.every(400, cx => {
+      sampleTick = !sampleTick;
+      const sample = sampleTick && this.replies.working && window()?.visible;
+      if (!this.replies.pending && !sample) return;
+      if (this.replies.capture(agents(), terminals(), panes(), Date.now(), sample)) cx.notify();
+    });
+    if (persist) cx.timer.every(3000, cx => {
+      if (window()?.visible && this.footers.refresh()) cx.notify();
+    });
     if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
   }
 
@@ -286,7 +270,7 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  row(t, a, { label, detail }, members, now, byPriority, folded, forced) {
+  row(t, a, session, members, now, byPriority, folded, forced) {
     const toggle = (_e, cx) => {
       cx.stop_propagation();
       saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
@@ -295,9 +279,7 @@ export class AgentList {
     const duration = age(now - this.changed[a.address].at);
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
     const pic = appIcon(a.program, 16, t);
-    const project = a.space_name || label;
-    // Session line: the task summary in the terminal title; a bare tab number falls back to the program name
-    const session = detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
+    const project = a.space_name || a.program?.name || a.app || "Agent";
     const muted = a.status === "idle" && !a.focused;
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     // Icon tile: brand color at ~11% fill + 45% border, Herdr's program icon on it; unknown agents get a plain tile
@@ -311,7 +293,7 @@ export class AgentList {
       .when(a.status === "blocked", el => el.bg(PB.blocked + "24"))
       .when(a.focused, el => el.bg(t.selected))
       .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
+      .tooltip([a.space_name, session, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -363,7 +345,7 @@ export class AgentList {
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
+      .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.app || "Agent"))
       .child(mark(t, status, true));
   }
 
@@ -408,14 +390,15 @@ export class AgentList {
     const ordered = [...pinned, ...rest];
     // Agent keys reach parked agents last, in the folder's order.
     setAgentOrder([...ordered, ...parked].map(({ agent }) => agent.address));
+    this.replies.observe(list, all);
+    const titleFor = titleResolver(list, panes(), spaces(), all, this.footers.reader(), this.replies);
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
     if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
       .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
+      .tooltip(`${a.space_name} · ${titleFor(a)}`).on_click(() => run("pane.focus", { pane: a.pane }))
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
       .child(mark(t, a.status, true))));
 
-    const titles = labelsFor([...ordered, ...parked].map(({ agent }) => agent));
     const shown = focused()?.agent;
     const choices = helperChoices();
     const expand = ({ agent: a }) => {
@@ -423,7 +406,7 @@ export class AgentList {
       const forced = kids.some(k => k.status === "blocked");
       // Until the person chooses, the layout's option decides; a helper that needs you always shows.
       const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
-      return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
+      return [this.row(t, a, titleFor(a), kids, now, byPriority, folded, forced),
         ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed)))];
     };
     // The Parked folder: one row with the count and the most urgent state inside (a read done shows

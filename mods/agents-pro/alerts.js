@@ -4,8 +4,11 @@
 // helper/helper.js, a script for macOS's own JavaScript for Automation: this module starts it with
 // /usr/bin/osascript in the background and talks to it through files in data/agents-pro/.
 // Nothing to build or install. The mod itself never goes online; the helper does only for Usage.
-// Updated: 2026-12-18 17:04
-// Version: 3.3
+// Updated: 2026-12-18 23:19
+// Version: 3.6
+// 3.6: use the same bounded Codex footer fallback in notification cards.
+// 3.5: include the matching terminal's current status message in notification summaries.
+// 3.4: use the same session title for cards and sidebar rows.
 // 3.3: harden detectUsageAgents against host/fs errors with safe fallbacks.
 // 3.2: detect which Usage agents exist on this Mac (detectUsageAgents) so Settings and Usage only surface
 //      and count locally installed agents.
@@ -41,8 +44,9 @@
 //      change to "needs you" or "done" (unread) into a card.
 
 import { exists, mkdir, readFile, unlink, writeFile } from "fs/promises";
-import { agents, appHome, exec, home, window } from "herdr";
-import { cleanTitle } from "./agents.js";
+import { agents, appHome, exec, home, panes, spaces, terminals, terminalRows, window } from "herdr";
+import { readFooter } from "./codex-status.js";
+import { titleResolver } from "./titles.js";
 
 // The global shortcut: from any app, bring Herdr forward on the agent at the top of the list.
 export const GLOBAL_DEFAULT = "ctrl-alt-o";
@@ -269,16 +273,13 @@ export async function sendCard(card) {
 
 export function cardFor(a) {
   const name = a.program?.name || a.app || "Agent";
-  const live = cleanTitle(a.title);
-  const telling = live && live !== name && live.toLowerCase() !== a.program?.key && !/^[~/]/.test(live) && !live.includes("@");
-  const tab = a.tab_name && !/^\d+$/.test(a.tab_name) ? a.tab_name : null;
   const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
   const icon = a.program?.icon;
   return {
     state: a.status === "blocked" ? "wait" : "done",
     project: a.space_name || name,
     meta: machine ? `${name} · ${machine}` : name,
-    summary: telling ? live : tab ?? `Tab ${a.tab_name ?? ""}`.trim(),
+    summary: titleResolver(agents(), panes(), spaces(), terminals(), address => readFooter(terminalRows, address))(a),
     icon: icon ? (icon.startsWith("/") ? icon : `${appHome()}/${icon}`) : null,
     action: { name: "agent.focus", args: { terminal: a.address } },
   };
