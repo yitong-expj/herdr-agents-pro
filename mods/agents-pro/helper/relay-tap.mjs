@@ -3,8 +3,9 @@
 // Listens only on 127.0.0.1, forwards Claude Code requests transparently to the configured relay,
 // and records rate-limit headers (5h, Week, Opus, Fable) and error messages from real responses into
 // relay-tap-state.json without ever issuing synthetic /v1/messages probes.
-// Updated: 2026-12-18 11:44
-// Version: 1.4
+// Updated: 2026-12-18 17:14
+// Version: 1.5
+// 1.5: prefer specific message/detail fields over generic string error when decoding relay JSON errors.
 // 1.4: clean up CONNECT tunnel tlsSocket/tunnelSocket after response completes and use agent: false on tunnelReq.
 // 1.3: wait for async launchctl bootout teardown and retry bootstrap on macOS launchd race.
 // 1.2: fix CLI keep-alive exit hang (agent: false + connection: close), harden stream error handling, and trigger usage-refresh on install/uninstall.
@@ -20,7 +21,7 @@ import os from "node:os";
 import { PassThrough } from "node:stream";
 import { execFileSync } from "node:child_process";
 
-const VERSION = "1.4";
+const VERSION = "1.5";
 const DEFAULT_PORT = 47821;
 const LAUNCHD_LABEL = "dev.herdr.agents-pro.relay-tap";
 const DEFAULT_DATA_DIR = path.join(os.homedir(), ".config", "herdr-app", "data", "agents-pro");
@@ -316,7 +317,7 @@ function openUpstreamRequest(targetUrl, method, headers, onResponse, onError, op
   };
 }
 
-function decodeErrorPayload(buf, contentEncoding) {
+export function decodeErrorPayload(buf, contentEncoding) {
   let raw = buf;
   const enc = String(contentEncoding ?? "").toLowerCase();
   try {
@@ -328,8 +329,9 @@ function decodeErrorPayload(buf, contentEncoding) {
   if (!text) return "";
   try {
     const j = JSON.parse(text);
-    const msg = j?.error?.message ?? (typeof j?.error === "string" ? j.error : null) ?? j?.message ?? j?.detail ?? j?.error?.type;
-    if (typeof msg === "string" && msg.trim()) return msg.trim();
+    const candidates = [j?.error?.message, j?.message, j?.detail, typeof j?.error === "string" ? j.error : null, j?.error?.type];
+    const msg = candidates.find(v => typeof v === "string" && v.trim());
+    if (msg) return msg.trim();
   } catch {}
   return text.replace(/\s+/g, " ");
 }

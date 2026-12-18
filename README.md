@@ -34,7 +34,7 @@ The agents in both recordings are sample terminals that report their status the 
 
 ## Usage (macOS)
 
-On by default on macOS; turn it off in Settings. A `Usage` block under `Parked` shows your plan limits, one group per agent: Claude Code, Codex, Antigravity, Grok and Kimi, the ones on this Mac.
+On by default on macOS; turn it off in Settings, where you can also toggle each agent installed on this Mac (`Claude Code`, `Codex`, `Antigravity`, `Grok`, `Kimi`) individually. Disabled agents are neither shown in the Usage block nor read or queried by the helper. A `Usage` block under `Parked` shows your plan limits, one group per enabled agent on this Mac.
 
 - Each limit (for example `5h` and `Week`) has a bar, the share used, and the time until it resets. Bars turn amber at 70% and red at 90%. Only the limits your plan has are shown: some plans have no 5h limit (for example Codex Pro or Antigravity Free) and Kimi's newer plans have a month instead of a week. A green dot marks an agent that runs in Herdr now.
 - It checks about once a minute (Claude Code native OAuth and Antigravity every 2 minutes; local passive tap status every 15 seconds with zero upstream requests). The arrow on the `Usage` row checks now. The last limits are kept when you turn Usage off or quit Herdr: turning it on again shows them at once, faded with their age, and each agent is checked again only when its turn comes.
@@ -166,7 +166,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 
 ## 用量 Usage（macOS）
 
-在 macOS 上默认开启，可以在设置里关掉。开启时，`Parked` 下面多出一块 `Usage`，显示套餐额度。按 agent 分组：Claude Code、Codex、Antigravity、Grok、Kimi，只显示这台 Mac 上有的。
+在 macOS 上默认开启，可以在设置里关闭总开关，也可以针对这台 Mac 上已安装的 agent（`Claude Code`、`Codex`、`Antigravity`、`Grok`、`Kimi`）单独开关；关闭的 agent 既不会显示在列表里，脚本也不会去读它的凭据或发请求。开启时，`Parked` 下面多出一块 `Usage`，显示各已启用且装在这台 Mac 上的 agent 的套餐额度。
 
 - 每项额度（例如 `5h`、`Week`）有一根进度条、已用比例和距离重置的时间。用到 70% 变黄，90% 变红。只显示你的套餐实际有的额度：有的套餐没有 5h 额度（例如 Codex Pro、Antigravity Free），Kimi 的新套餐没有周额度，改为月额度。正在 Herdr 里运行的 agent，名字后面有一个绿点。
 - 大约每分钟查一次。Claude Code（原生登录）和 Antigravity 每 2 分钟查一次；如果装了本地中转旁路监听，每 15 秒读一次本地状态文件，**不向中转发额外请求**。点 `Usage` 行上的箭头，马上查一次。关掉 Usage 或退出 Herdr 时，最近一次的额度会保留。再打开时，它马上显示这些额度，变淡并标出是多久前查的；每个 agent 到了自己的间隔才重新查。

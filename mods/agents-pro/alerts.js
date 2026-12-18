@@ -4,8 +4,12 @@
 // helper/helper.js, a script for macOS's own JavaScript for Automation: this module starts it with
 // /usr/bin/osascript in the background and talks to it through files in data/agents-pro/.
 // Nothing to build or install. The mod itself never goes online; the helper does only for Usage.
-// Updated: 2026-12-17 18:14
-// Version: 2.4
+// Updated: 2026-12-18 17:04
+// Version: 3.3
+// 3.3: harden detectUsageAgents against host/fs errors with safe fallbacks.
+// 3.2: detect which Usage agents exist on this Mac (detectUsageAgents) so Settings and Usage only surface
+//      and count locally installed agents.
+// 3.1: per-agent Usage switches (usageAgents) in settings.json and config.json; usageEnabled helper.
 // 2.4: no servers setting: the web-server badge is always on (an old "servers" key in settings.json is dropped).
 // 2.3: a fourth setting, servers (the badge for agents' web servers, servers.js; on by default, "servers": false
 //      turns it off). It needs no helper; settings.json is saved on every platform, before the macOS check.
@@ -36,12 +40,13 @@
 // 1.1: first version: settings, helper build/start/stop, status, and a watcher that turns an agent's
 //      change to "needs you" or "done" (unread) into a card.
 
-import { mkdir, readFile, unlink, writeFile } from "fs/promises";
-import { agents, appHome, exec, window } from "herdr";
+import { exists, mkdir, readFile, unlink, writeFile } from "fs/promises";
+import { agents, appHome, exec, home, window } from "herdr";
 import { cleanTitle } from "./agents.js";
 
 // The global shortcut: from any app, bring Herdr forward on the agent at the top of the list.
 export const GLOBAL_DEFAULT = "ctrl-alt-o";
+export const USAGE_AGENTS = ["claude", "codex", "antigravity", "grok", "kimi"];
 const OLD_DEFAULT_HOTKEY = "ctrl-alt-j";
 // The in-app shortcuts, in the order Settings shows them, and the keys.json action each one binds.
 export const APP_SHORTCUTS = ["prev", "next"];
@@ -78,6 +83,7 @@ const tidy = v => ({
   cards: v?.cards === true,
   hotkeyOn: v?.hotkeyOn === true,
   usage: v?.usage !== false,
+  usageAgents: Object.fromEntries(USAGE_AGENTS.map(id => [id, v?.usageAgents?.[id] !== false])),
   globalKey: str(v?.globalKey) ?? str(v?.keys?.top) ?? legacy(v?.hotkey) ?? GLOBAL_DEFAULT,
   appKeys: Object.fromEntries(APP_SHORTCUTS.map(n => [n, str(v?.appKeys?.[n]) ?? str(v?.keys?.[n]) ?? APP_DEFAULTS[n]])),
 });
@@ -94,6 +100,42 @@ export async function loadPrefs() {
 }
 // Changes prefs() now; ensure() saves it to settings.json.
 export const setPref = (key, value) => { current = tidy({ ...current, [key]: value }); };
+export const setUsageAgent = (id, value) => {
+  current = tidy({ ...current, usageAgents: { ...current.usageAgents, [id]: value } });
+};
+
+// Which Usage agents exist on this Mac (pure fs exists checks + live/cached agy, zero exec/network).
+export async function detectUsageAgents() {
+  try {
+    let h = "";
+    try { h = home() || ""; } catch {}
+    if (!h) h = appHome().replace(/\/\.config\/herdr-app.*$/, "");
+    const has = async p => { try { return Boolean(await exists(p)); } catch { return false; } };
+    let cachedAgy = false;
+    try {
+      const u = JSON.parse(await readFile(`${DIR()}/usage.json`, "utf8"));
+      cachedAgy = u?.providers?.antigravity?.found === true;
+    } catch {}
+    let liveAgy = false;
+    try { liveAgy = agents().some(a => ["antigravity", "agy"].includes(a.program?.key)); } catch {}
+    const [claude, codex, agy1, agy2, agy3, grok, kimi1, kimi2] = await Promise.all([
+      h ? has(`${h}/.claude`) : false,
+      h ? has(`${h}/.codex`) : false,
+      h ? has(`${h}/.local/bin/agy`) : false,
+      has("/opt/homebrew/bin/agy"),
+      has("/usr/local/bin/agy"),
+      h ? has(`${h}/.grok`) : false,
+      h ? has(`${h}/.kimi`) : false,
+      h ? has(`${h}/.kimi-code`) : false,
+    ]);
+    const found = { claude, codex, antigravity: agy1 || agy2 || agy3 || cachedAgy || liveAgy, grok, kimi: kimi1 || kimi2 };
+    return USAGE_AGENTS.filter(id => found[id]);
+  } catch {
+    return [...USAGE_AGENTS];
+  }
+}
+
+export const usageEnabled = (p = current, installed = USAGE_AGENTS) => p.usage && installed.some(id => p.usageAgents[id]);
 const savePrefs = async () => {
   await mkdir(DIR(), { recursive: true });
   await writeFile(`${DIR()}/settings.json`, JSON.stringify(current));
@@ -192,12 +234,14 @@ async function apply() {
   await savePrefs();
   if (!supported()) return { ok: false, reason: "macos" };
   const p = prefs();
-  const config = JSON.stringify({ cards: p.cards, hotkeys: p.hotkeyOn ? { top: p.globalKey } : null, usage: p.usage });
+  const installed = await detectUsageAgents();
+  const usageOn = usageEnabled(p, installed);
+  const config = JSON.stringify({ cards: p.cards, hotkeys: p.hotkeyOn ? { top: p.globalKey } : null, usage: usageOn, usageAgents: p.usageAgents });
   await mkdir(`${DIR()}/inbox`, { recursive: true });
   let old = null;
   try { old = await readFile(`${DIR()}/config.json`, "utf8"); } catch {}
   if (old !== config) await writeFile(`${DIR()}/config.json`, config);
-  if (!p.cards && !p.hotkeyOn && !p.usage) return { ok: true, state: "off" };
+  if (!p.cards && !p.hotkeyOn && !usageOn) return { ok: true, state: "off" };
 
   // The Swift helper of 1.4 and before left its build here; the script needs none.
   for (const old of ["agents-pro-helper", "agents-pro-helper.new"]) await unlink(`${DIR()}/${old}`).catch(() => {});
@@ -261,7 +305,8 @@ export class Watcher {
       if (!this.started) {
         this.started = true;
         const p = await loadPrefs();
-        if (p.cards || p.hotkeyOn || p.usage) ensure();
+        const installed = await detectUsageAgents();
+        if (p.cards || p.hotkeyOn || usageEnabled(p, installed)) ensure();
       }
       await this.check();
     } finally { this.busy = false; }

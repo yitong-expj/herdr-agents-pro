@@ -1,7 +1,10 @@
 // agents-pro/main.js: the Agents list block (Agents part of Herdr's sheet-side, on its own)
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-17 18:20
-// Version: 4.5
+// Updated: 2026-12-18 17:04
+// Version: 5.3
+// 5.3: call openOverlay synchronously in gear on_click (using cached usage.installed for height) so clicks never drop.
+// 5.2: size Settings dialog to match the number of locally installed Usage agents and pass foundAgents.
+// 5.1: the Settings dialog is 790 / 750 for the per-agent Usage switch grid.
 // 4.5: the Settings dialog is 680 / 640 (measured) for the one-sentence note at its bottom.
 // 4.4: the Settings dialog is back to 736 / 686: the "Web servers" group and its note are gone.
 // 4.3: a ServerWatch (servers.js) feeds the list's web-server badges; the Settings dialog is 132 taller
@@ -29,7 +32,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, checking, layout, openOverlay, props, theme } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
-import { Watcher } from "./alerts.js";
+import { Watcher, supported } from "./alerts.js";
 import { Settings, toastHint } from "./settings.js";
 import { Toast, isToast } from "./toast.js";
 import { UsagePanel } from "./usage.js";
@@ -77,8 +80,18 @@ export default class AgentsPro extends View {
     const sort = this.button(t, "agents-pro-sort", grouped ? "layers" : "clock",
       `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
       () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
-    const gear = this.button(t, "agents-pro-settings", "settings", "Agents Pro settings",
-      () => openOverlay({ mod: "agents-pro", kind: "dialog", width: 460, height: toastHint() ? 680 : 640, props: { settings: true } }));
+    const gear = this.button(t, "agents-pro-settings", "settings", "Agents Pro settings", () => {
+      const found = this.usage?.installed;
+      const rows = found ? Math.ceil(found.length / 2) : 2;
+      const extra = !supported() ? 0 : rows ? 8 + rows * 30 + (rows - 1) * 6 : 24;
+      openOverlay({
+        mod: "agents-pro",
+        kind: "dialog",
+        width: 460,
+        height: (toastHint() ? 680 : 640) + extra,
+        props: { settings: true },
+      });
+    });
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!narrow, el => el.child(h_flex().h(30).flex_none().px(8).mx(8).mt(6).items_center().justify_between()
         .text_size(11.5).font_medium().text_color(t.dim).child(this.title(t))

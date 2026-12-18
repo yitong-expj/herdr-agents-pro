@@ -1,8 +1,12 @@
 // agents-pro/settings.js: the Settings dialog behind the gear in the Agents header.
 // Turns notification cards, the global shortcut and Usage on or off, and records the shortcuts: the global one
 // (any app) and the two in-app ones (Herdr in front), each group marked with where it works.
-// Updated: 2026-12-18 11:42
-// Version: 4.1
+// Updated: 2026-12-18 17:04
+// Version: 4.4
+// 4.4: load detectUsageAgents inside Settings constructor task with per-step try/catch so Settings opens reliably.
+// 4.3: show only locally installed Usage agents and wrap grid slots in zero-chrome flex_1 containers so
+//      odd rows align flush with two-column rows.
+// 4.2: add per-agent Usage switches in a 2-column grid and make Settings body scrollable on overflow.
 // 4.1: update Usage description for the passive local relay tap (no synthetic relay probe messages).
 // 3.8: the note at the bottom is one short sentence.
 // 3.7: no "Web servers" group: the badge is always on; the note at the bottom no longer mentions it.
@@ -44,9 +48,10 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, closeOverlay, layout, props, run } from "herdr";
 import {
-  APP_DEFAULTS, APP_SHORTCUTS, GLOBAL_DEFAULT, appKeyState, boundChords, canonKeys, cardFor, ensure, loadPrefs, prefs,
-  sendCard, setAppKey, setPref, status, supported,
+  APP_DEFAULTS, APP_SHORTCUTS, GLOBAL_DEFAULT, USAGE_AGENTS, appKeyState, boundChords, canonKeys, cardFor,
+  detectUsageAgents, ensure, loadPrefs, prefs, sendCard, setAppKey, setPref, setUsageAgent, status, supported,
 } from "./alerts.js";
+import { USAGE_NAMES, usageIcon } from "./usage.js";
 
 const GLYPH = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
 const NAMES = { space: "Space", enter: "↩", tab: "⇥", escape: "⎋", backspace: "⌫", left: "←", right: "→", up: "↑", down: "↓" };
@@ -86,10 +91,14 @@ export class Settings {
     this.helper = null;
     this.appKeys = null;   // appKeyState(): what keys.json does with Previous and Next
     this.ready = false;
+    this.foundAgents = null;
     this.chords = [];      // keys.json's chords, each bound in RECORDING_CONTEXT to recordAction(chord)
     cx.spawn(async cx => {
-      await loadPrefs();
-      this.appKeys = await appKeyState();
+      try { await loadPrefs(); } catch {}
+      try { this.appKeys = await appKeyState(); } catch {}
+      if (supported()) {
+        try { this.foundAgents = await detectUsageAgents(); } catch { this.foundAgents = [...USAGE_AGENTS]; }
+      }
       this.ready = true;
       cx.notify();
     });
@@ -264,6 +273,40 @@ export class Settings {
       (_e, cx) => this.saveAppKey(name, APP_DEFAULTS[name], cx));
   }
 
+  usageAgentCell(t, p, id) {
+    const on = p.usageAgents[id] !== false;
+    const interactive = this.ready && p.usage;
+    return h_flex().id(`agents-pro-usage-${id}`).w_full().h(30).px(8).gap(7).rounded(7).items_center().justify_between()
+      .bg(t.background).border(1).border_color(t.border)
+      .when(interactive, el => el.cursor_pointer().hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => { setUsageAgent(id, !on); this.apply(cx); }))
+      .child(h_flex().gap(6).min_w(0).items_center()
+        .child(usageIcon(id, t).when(!on, el => el.opacity(0.45)))
+        .child(div().min_w(0).truncate().text_size(12).text_color(on ? t.foreground : t.dim).child(USAGE_NAMES[id])))
+      .child(h_flex().w(26).h(15).p(2).flex_none().rounded_full().bg(on ? t.accent : t.input)
+        .when(on, el => el.justify_end())
+        .child(div().size(11).rounded_full().bg("#FFFFFF")));
+  }
+
+  usageRows(t, p) {
+    if (!this.foundAgents) return null;
+    if (!this.foundAgents.length) {
+      return div().text_size(11.5).line_height("16px").text_color(t.dim)
+        .child("No Claude Code, Codex, Antigravity, Grok or Kimi on this Mac.");
+    }
+    const rows = [];
+    // Wrap both left and right slots in identical zero-padding containers so odd rows align with 2-up rows.
+    for (let i = 0; i < this.foundAgents.length; i += 2) {
+      const pair = this.foundAgents.slice(i, i + 2);
+      rows.push(h_flex().w_full().gap(8)
+        .child(div().flex_1().min_w(0).child(this.usageAgentCell(t, p, pair[0])))
+        .child(pair[1]
+          ? div().flex_1().min_w(0).child(this.usageAgentCell(t, p, pair[1]))
+          : div().flex_1().min_w(0)));
+    }
+    return v_flex().w_full().gap(6).when(!p.usage, el => el.opacity(0.45)).children(rows);
+  }
+
   section(t, title, tag, about, control, extra) {
     return v_flex().gap(8).p(12).rounded(10).bg(t.surface)
       .child(h_flex().items_center().justify_between().gap(12)
@@ -296,33 +339,35 @@ export class Settings {
       .when(Boolean(this.recording), el => el.key_context(RECORDING_CONTEXT));
     return this.chords.reduce((el, chord) => el.on_action(recordAction(chord), (_e, cx) => this.record(chord, cx)),
       root.on_action(CANCEL_ACTION, (_e, cx) => this.cancel(cx)))
-      .child(h_flex().items_center().justify_between()
+      .child(h_flex().flex_none().items_center().justify_between()
         .child(div().text_size(15).font_medium().child("Agents Pro"))
         .child(div().id("agents-pro-settings-close").px(6).rounded(6).text_color(t.dim).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => closeOverlay(props().overlay)).child("✕")))
-      .child(this.section(t, "Notifications", null,
-        "A card over every app when an agent needs you, or finishes while you're away. Click it to jump to that agent.",
-        this.toggle(t, "agents-pro-cards", p.cards, () => setPref("cards", !p.cards)),
-        mac && v_flex().gap(8)
-          .child(h_flex().gap(8).items_center().justify_between()
-            .child(this.button(t, "agents-pro-test", "Send a test card", test, p.cards && !!this.helper))
-            .child(this.link(t, "agents-pro-herdr-alerts", "Herdr's alert settings", () => run("app.settings", { section: "alerts" }), "chevron-right")))
-          .when(toastHint(), el => el.child(div().text_size(11.5).line_height("16px").text_color(t.dim)
-            .child('Herdr also shows its own notice in its window. To see only the card, add "toast": "agents-pro" at the top level of your layout file.')))))
-      .child(this.section(t, "Global shortcut", this.scope(t, "ANY APP"),
-        "From any app, bring Herdr forward on the agent at the top of the list.",
-        this.toggle(t, "agents-pro-hotkey", p.hotkeyOn, () => setPref("hotkeyOn", !p.hotkeyOn)),
-        mac && this.topRow(t, p)))
-      .child(this.section(t, "Shortcuts in Herdr", this.scope(t, "IN HERDR"),
-        "While Herdr is in front, select the agent above or below the current one in the Agents list. Saved in Herdr's keys.json.",
-        null,
-        v_flex().gap(6).children(APP_SHORTCUTS.map(name => this.appRow(t, p, name)))))
-      .child(this.section(t, "Usage", null,
-        "Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi under the list (for a Claude relay, read passively through the local tap).",
-        this.toggle(t, "agents-pro-usage", p.usage, () => setPref("usage", !p.usage))))
-      .when(Boolean(problem), el => el.child(div().text_size(12).line_height("17px").text_color(t.blocked ?? "#E63946").child(problem)))
-      .child(div().text_size(11.5).line_height("16px").text_color(t.dim)
-        .child("Only Usage goes online. It uses each agent's own login and never changes it."));
+      .child(v_flex().id("agents-pro-settings-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover")
+        .child(this.section(t, "Notifications", null,
+          "A card over every app when an agent needs you, or finishes while you're away. Click it to jump to that agent.",
+          this.toggle(t, "agents-pro-cards", p.cards, () => setPref("cards", !p.cards)),
+          mac && v_flex().gap(8)
+            .child(h_flex().gap(8).items_center().justify_between()
+              .child(this.button(t, "agents-pro-test", "Send a test card", test, p.cards && !!this.helper))
+              .child(this.link(t, "agents-pro-herdr-alerts", "Herdr's alert settings", () => run("app.settings", { section: "alerts" }), "chevron-right")))
+            .when(toastHint(), el => el.child(div().text_size(11.5).line_height("16px").text_color(t.dim)
+              .child('Herdr also shows its own notice in its window. To see only the card, add "toast": "agents-pro" at the top level of your layout file.')))))
+        .child(this.section(t, "Global shortcut", this.scope(t, "ANY APP"),
+          "From any app, bring Herdr forward on the agent at the top of the list.",
+          this.toggle(t, "agents-pro-hotkey", p.hotkeyOn, () => setPref("hotkeyOn", !p.hotkeyOn)),
+          mac && this.topRow(t, p)))
+        .child(this.section(t, "Shortcuts in Herdr", this.scope(t, "IN HERDR"),
+          "While Herdr is in front, select the agent above or below the current one in the Agents list. Saved in Herdr's keys.json.",
+          null,
+          v_flex().gap(6).children(APP_SHORTCUTS.map(name => this.appRow(t, p, name)))))
+        .child(this.section(t, "Usage", null,
+          "Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi under the list (for a Claude relay, read passively through the local tap).",
+          this.toggle(t, "agents-pro-usage", p.usage, () => setPref("usage", !p.usage)),
+          mac && this.usageRows(t, p)))
+        .when(Boolean(problem), el => el.child(div().text_size(12).line_height("17px").text_color(t.blocked ?? "#E63946").child(problem)))
+        .child(div().text_size(11.5).line_height("16px").text_color(t.dim)
+          .child("Only Usage goes online. It uses each agent's own login and never changes it.")));
   }
 }

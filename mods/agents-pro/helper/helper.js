@@ -7,8 +7,11 @@
 // logins (read only, never renewed) and asks their services, runs /usr/bin/security for Claude's, and
 // runs `agy usage --json` for Antigravity's. When Claude Code goes through a relay, it reads passive state
 // from the local relay tap (relay-tap.mjs) or sub2api's read-only /v1/usage, never sending /v1/messages.
-// Updated: 2026-12-18 11:41
-// Version: 4.2
+// Updated: 2026-12-18 17:14
+// Version: 4.4
+// 4.4: prefer specific message/detail fields over generic string error in apiError.
+// 4.3: per-agent Usage switches (usageAgents): skip disabled agents completely in usageTick, stop in-flight
+//      captures on toggle-off, and report usageAgents in status.json.
 // 4.2: avoid inheriting stale pre-tap 900s interval on startup and allow zero-gap refresh for passive relay tap.
 // 4.1: passive relay tap + 401/403 circuit breaker. Removes the 15-minute /v1/messages probe completely;
 //      reads passive rate-limit headers and error details from relay-tap-state.json via relay-tap.mjs,
@@ -47,11 +50,11 @@
 // 2.1: rewritten from Swift (helper/main.swift 1.2) to JXA, so no compiler is needed; the capsule card
 //      (card.html, 360×54) slides in from the right; the brand color comes from the icon's own fill.
 //
-// config.json: { "cards": true, "hotkeys": { "top": "ctrl-alt-o" } | null, "usage": true }
+// config.json: { "cards": true, "hotkeys": { "top": "ctrl-alt-o" } | null, "usage": true, "usageAgents": { ... } }
 //              (polled twice a second; a missing or empty one is off)
 // inbox/*.json: { "state": "wait"|"done", "project", "meta", "summary", "icon": "/abs/file.svg"|null,
 //                 "action": { "name": "agent.focus", "args": { "terminal": ... } } | null }
-// status.json (written here): { pid, version, herdrPid, cards, usage, hotkeys: { top: { keys, state: "ok"|"taken"|"unsupported" } } }
+// status.json (written here): { pid, version, herdrPid, cards, usage, usageAgents, hotkeys: { top: { keys, state: "ok"|"taken"|"unsupported" } } }
 // usage.json (written here): { updated, providers: { <id>: { found, plan, windows: [{ label, used, resetsAt, group? }],
 //              at, checked, note, error, every, passive? } } }: id is claude, codex, antigravity, grok or kimi; used is 0..100;
 //              times are ms since 1970; at is the last answer that carried limits; every is the seconds between
@@ -83,7 +86,7 @@ ObjC.bindFunction('open', ['int', ['char *', 'int']]);
 ObjC.bindFunction('flock', ['int', ['int', 'int']]);
 ObjC.bindFunction('getpid', ['int', []]);
 
-const VERSION = "4.2";
+const VERSION = "4.4";
 const HERDR_BUNDLE = 'dev.herdr.app';
 const MAX_CARDS = 3, GAP = 8, MARGIN = 14, DURATION = 8;
 const SLIDE_IN = 0.28, SLIDE_OUT = 0.22, SHIFT = 0.2, CLOSE_ZONE = 44;
@@ -148,7 +151,7 @@ let cardsOn = false, lastConfig;
 function writeStatus() {
   const keys = {};
   for (const [name, h] of Object.entries(hotkeys)) keys[name] = { keys: h.spec, state: h.state };
-  writeText(`${dataDir}/status.json`, JSON.stringify({ pid: $.getpid(), version: VERSION, herdrPid, cards: cardsOn, usage: usageOn, hotkeys: keys }));
+  writeText(`${dataDir}/status.json`, JSON.stringify({ pid: $.getpid(), version: VERSION, herdrPid, cards: cardsOn, usage: usageOn, usageAgents: { ...usageAgents }, hotkeys: keys }));
 }
 
 function loadConfig() {
@@ -162,12 +165,14 @@ function loadConfig() {
   if (c.hotkeys && typeof c.hotkeys === 'object') {
     for (const name of Object.keys(ACTIONS)) if (typeof c.hotkeys[name] === 'string' && c.hotkeys[name]) wanted[name] = c.hotkeys[name];
   }
-  const use = c.usage === true;
+  const nextAgents = {};
+  for (const id of Object.keys(PROVIDERS)) nextAgents[id] = c.usageAgents?.[id] !== false;
+  const use = c.usage === true && Object.values(nextAgents).some(Boolean);
   if (!cards && !Object.keys(wanted).length && !use) quit('all features off, helper exits');
   if (cards !== cardsOn) log(`cards ${cards ? 'on' : 'off'}`);
   cardsOn = cards;
   setHotkeys(wanted);
-  setUsage(use);
+  setUsage(use, nextAgents);
   writeStatus();
 }
 
@@ -438,6 +443,7 @@ const USAGE_EVERY = { claude: 120, codex: 60, antigravity: 120, grok: 60, kimi: 
 const USAGE_GAP = { claude: 60, codex: 15, antigravity: 30, grok: 15, kimi: 15 };
 const CLI = { claude: 'Claude Code', codex: 'codex', antigravity: 'agy', grok: 'grok', kimi: 'kimi' };
 let usageOn = false, usageSession = null, lastUsage = null;
+let usageAgents = { claude: true, codex: true, antigravity: true, grok: true, kimi: true };
 const usage = {}; // id -> { found, plan, windows, at, checked, note, error, busy, started, next, last, backoff }
 
 function readJSON(p) {
@@ -523,7 +529,7 @@ function capture(path, args, done, opts = {}) {
     }));
   fh.readToEndOfFileInBackgroundAndNotify;
   if (!task.launchAndReturnError(null)) { center.removeObserver(observer); done(''); return; }
-  capturing.push({ task, until: Date.now() + (opts.timeout ?? 30) * 1000 });
+  capturing.push({ task, until: Date.now() + (opts.timeout ?? 30) * 1000, id: opts.id ?? null });
 }
 // Stops a command past its time (its output then ends, and done gets what came); forgets finished ones.
 function reapCaptures() {
@@ -531,6 +537,14 @@ function reapCaptures() {
     const c = capturing[i];
     if (!c.task.running) { capturing.splice(i, 1); continue; }
     if (Date.now() > c.until) { log('usage: a command ran too long, stopped'); c.task.terminate; }
+  }
+}
+function stopCaptures(onlyId = null) {
+  for (let i = capturing.length - 1; i >= 0; i--) {
+    const c = capturing[i];
+    if (onlyId !== null && c.id !== onlyId) continue;
+    if (c.task.running) c.task.terminate;
+    capturing.splice(i, 1);
   }
 }
 // The agy CLI (Antigravity): $ANTIGRAVITY_CLI_PATH, else where its installer and Homebrew put it.
@@ -604,8 +618,9 @@ function relayPassiveInfo(c, done) {
 }
 
 function apiError(j) {
-  const m = j?.error?.message ?? (typeof j?.error === 'string' ? j.error : null) ?? j?.message ?? j?.detail;
-  return typeof m === 'string' && m.trim() ? m.trim().replace(/\s+/g, ' ').slice(0, 120) : null;
+  const list = [j?.error?.message, j?.message, j?.detail, typeof j?.error === 'string' ? j.error : null, j?.error?.type];
+  const m = list.find(v => typeof v === 'string' && v.trim());
+  return m ? m.trim().replace(/\s+/g, ' ').slice(0, 120) : null;
 }
 
 // Per agent: where it lives (found when one of these folders exists), how to read its login
@@ -634,7 +649,7 @@ const PROVIDERS = {
         if (!o?.accessToken) o = readJSON(`${HOME}/.claude/.credentials.json`)?.claudeAiOauth ?? null;
         done(o?.accessToken ? { token: o.accessToken, expires: toMs(o.expiresAt), plan: o.subscriptionType ?? null }
           : { note: 'No Claude plan login (API key)' });
-      });
+      }, { id: 'claude' });
     },
     fetch(c, done) {
       if (c.tap) return tapUsage(c, done);
@@ -711,7 +726,7 @@ const PROVIDERS = {
         const rank = { '5h': 0, Day: 1, Week: 2, Month: 3 };
         windows.sort((a, b) => (a.group === b.group ? (rank[a.label] ?? 9) - (rank[b.label] ?? 9) : 0));
         done({ status: 200, plan: null, windows });
-      }, { env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, cwd: dataDir, timeout: 90 });
+      }, { id: 'antigravity', env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, cwd: dataDir, timeout: 90 });
     },
   },
   grok: {
@@ -777,12 +792,39 @@ const PROVIDERS = {
   },
 };
 
-function setUsage(on) {
-  if (on === usageOn) return;
-  usageOn = on;
-  log(`usage ${on ? 'on' : 'off'}`);
-  if (on) { for (const id of Object.keys(PROVIDERS)) usage[id] = fromCache(id); lastUsage = null; usageTick(); }
-  else { for (const id of Object.keys(usage)) delete usage[id]; } // usage.json stays, as the cache
+function setUsage(on, agents = usageAgents) {
+  const prevAgents = usageAgents;
+  usageAgents = { ...agents };
+  if (!on) {
+    if (!usageOn) return;
+    usageOn = false;
+    log('usage off');
+    stopCaptures();
+    for (const id of Object.keys(usage)) delete usage[id]; // usage.json stays, as the cache
+    return;
+  }
+  const enabledList = Object.keys(PROVIDERS).filter(id => usageAgents[id]).join(', ');
+  if (!usageOn) {
+    usageOn = true;
+    log(`usage on (${enabledList})`);
+    for (const id of Object.keys(PROVIDERS)) usage[id] = fromCache(id);
+    lastUsage = null;
+    usageTick();
+    return;
+  }
+  const changed = Object.keys(PROVIDERS).filter(id => prevAgents[id] !== usageAgents[id]);
+  if (!changed.length) return;
+  log(`usage agents: ${enabledList}`);
+  for (const id of changed) {
+    if (!usageAgents[id]) {
+      if (usage[id]) usage[id].busy = false;
+      stopCaptures(id);
+    } else {
+      usage[id] = fromCache(id);
+    }
+  }
+  lastUsage = null;
+  usageTick();
 }
 
 // An agent's state from the last usage.json: its limits, and its next check one pace after the cached one,
@@ -815,13 +857,13 @@ function fetchUsage(id, manualRefresh = false) {
   const p = PROVIDERS[id], st = usage[id], now = Date.now();
   st.busy = true; st.started = now; st.last = now;
   const finish = (fields, wait) => {
-    if (usage[id] !== st) return; // Usage went off meanwhile
+    if (usage[id] !== st || !usageAgents[id]) return; // Usage went off or agent was disabled meanwhile
     Object.assign(st, fields, { busy: false, checked: Date.now() });
     st.next = Date.now() + wait * 1000;
     writeUsage();
   };
   p.creds(guarded(`usage ${id} login`, c => {
-    if (usage[id] !== st) return;
+    if (usage[id] !== st || !usageAgents[id]) return;
     // A login may set its own pace (passive tap: 15s); the UI reads it to judge staleness.
     const every = c.every ?? USAGE_EVERY[id];
     st.every = every;
@@ -836,6 +878,7 @@ function fetchUsage(id, manualRefresh = false) {
       return finish({ passive: false, note: `Login expired. Open ${CLI[id]} to renew it.`, error: true }, every);
     }
     p.fetch(c, guarded(`usage ${id}`, r => {
+      if (usage[id] !== st || !usageAgents[id]) return;
       if (r.passive) {
         st.halted = false; st.haltedToken = null; st.backoff = 0;
         return finish({
@@ -885,6 +928,7 @@ function usageTick() {
   if (asked) remove(`${dataDir}/usage-refresh`);
   let changed = false;
   for (const [id, p] of Object.entries(PROVIDERS)) {
+    if (!usageAgents[id]) continue;
     const st = usage[id] ?? (usage[id] = { next: 0 });
     const found = p.found ? p.found() : p.dirs.some(d => exists(`${HOME}/${d}`));
     if (found !== !!st.found) { st.found = found; changed = true; }
