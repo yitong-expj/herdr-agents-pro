@@ -2,8 +2,9 @@
 // Order: waiting (blocked) > unread done > running (working) > read done (idle); same state: latest change first.
 // Unread = Herdr's own "done" (finished while you were not looking); Herdr turns it into "idle" once you look.
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-18 23:49
-// Version: 5.5
+// Updated: 2026-12-19 14:15
+// Version: 6.1
+// 6.1: keep the focused row's accent stripe and tint visible through hover, including helpers and the rail.
 // 5.5: sample visible-window Codex work every other reply timer tick.
 // 5.4: capture one bounded Codex reply preview after an observed completion.
 // 5.3: refresh parsed Codex footer fields for visible rows every three seconds.
@@ -69,6 +70,15 @@ function appIcon(program, size, t) {
   return program.tint
     ? svg(program.icon).size(size).flex_none().text_color(t.foreground)
     : image(program.icon).size(size).flex_none();
+}
+
+function agentCell(t, id, selected, height, rail = false) {
+  const cell = h_flex().id(id).h(height).flex_none().items_center();
+  if (!selected) return cell.hover(s => s.bg(t.hover));
+  // Keep the marker in the existing gutter so focus never shifts the icons or text.
+  const inset = height === 46 ? 9 : 5;
+  return cell.relative().bg(t.accent + "2E")
+    .child(div().absolute().left(rail ? 0 : 2).top(inset).w(rail ? 2 : 3).h(height - 2 * inset).rounded_full().bg(t.accent));
 }
 
 // Status marks: waiting = red dot in a breathing ring; running = amber pixel ring;
@@ -289,10 +299,8 @@ export class AgentList {
       .bg(brand ? brand + "1C" : t.background).border(1).border_color(brand ? brand + "73" : t.border)
       .child(pic ?? div().text_size(11).text_color(t.dim).child((a.program?.name ?? "?").slice(0, 1)))
       .when(members.length > 0 && !forced, icon => icon.on_click(toggle));
-    return h_flex().id(`agent-${a.address}`).h(46).px(8).gap(9).rounded(8).flex_none().items_center()
-      .when(a.status === "blocked", el => el.bg(PB.blocked + "24"))
-      .when(a.focused, el => el.bg(t.selected))
-      .hover(s => s.bg(t.hover)).cursor_pointer()
+    return agentCell(t, `agent-${a.address}`, a.focused, 46).px(8).gap(9).rounded(8).cursor_pointer()
+      .when(!a.focused && a.status === "blocked", el => el.bg(PB.blocked + "24"))
       .tooltip([a.space_name, session, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
@@ -309,7 +317,7 @@ export class AgentList {
           .when(Boolean(machine), el => el.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.accent + "66")
             .bg(t.accent + "26").text_size(10).font_medium().line_height("14px").text_color(t.accent).child(machine)))
           .when(served.length > 0, el => el.child(this.serverBadge(a, served))))
-        .child(div().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(session)))
+        .child(div().min_w(0).truncate().text_size(11.5).text_color(a.focused ? t.muted : t.dim).child(session)))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
         .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
@@ -338,8 +346,7 @@ export class AgentList {
 
   subRow(t, parent, { terminal: k, status, lines }, shown, listed) {
     const pic = appIcon(k.program, 14, t);
-    return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
-      .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
+    return agentCell(t, `helper-${parent}-${k.address}`, k.address === shown, 26).pl(28).pr(8).rounded(7).cursor_pointer()
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
@@ -393,8 +400,8 @@ export class AgentList {
     this.replies.observe(list, all);
     const titleFor = titleResolver(list, panes(), spaces(), all, this.footers.reader(), this.replies);
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-    if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
-      .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+    if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(
+      agentCell(t, `agent-${a.address}`, a.focused, 26, true).w(36).px(1).gap(3).rounded(6)
       .tooltip(`${a.space_name} · ${titleFor(a)}`).on_click(() => run("pane.focus", { pane: a.pane }))
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
       .child(mark(t, a.status, true))));

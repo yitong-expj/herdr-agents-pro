@@ -15,6 +15,7 @@ The agent that needs you is on top, then the ones that finished while you were a
 - **Inbox order**: waiting > unread done > running > read done. Inside one state, the most recent change comes first. Pinned agents stay on top.
 - **Unread mark**: an agent that finished while you were looking elsewhere keeps a small red dot on its check mark. The dot goes away when you focus that agent. This is Herdr's own `done` → `idle` change; the mod keeps no read state of its own.
 - **Your keys follow the list**: `agent.next`, `agent.prev` and `agent.select` use the order you see. `agent.select {"index":1}` always jumps to the top row.
+- **Current agent** — A stripe on the left and a tinted background mark the selected row in your theme’s accent color. Both stay visible as you move the pointer across the list.
 - **Readable rows**: a status mark (breathing ring when waiting, turning pixel ring when running, check when done), the agent's icon on a brand-colored tile, the space name, a badge with the machine name for remote agents, a teal globe when the agent has started a server, the session title or status details, and the time in the current state.
 - **Every agent Herdr knows**: icons come from Herdr's own program table, so new agents get their icon without an update. 16 agents have a brand color; black-and-white brands and unknown agents use a neutral tile.
 - **Parked folder**: hover a row and click the box icon to park an agent you aren't following for now. Parked agents leave the list for the `Parked` row at its bottom (always there, `Parked 0` when empty); click it to show or hide them. They stay there until you move them back (the same button). The `Parked` row shows the most urgent state inside, and turns red when a parked agent needs you.
@@ -147,6 +148,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 - **收件箱排序**：等你处理 > 未读完成 > 运行中 > 已读完成。同一状态里，最近变化的排在前面。置顶的 agent 始终在最上面。
 - **未读红点**：agent 完成时如果你没在看它，它的对勾右上角会出现一个小红点。你切到这个 agent 后，红点就会消失。这直接用 Herdr 自己的 `done` → `idle` 状态变化，mod 不另外记录已读状态。
 - **快捷键跟随列表顺序**：`agent.next`、`agent.prev` 和 `agent.select` 都按你看到的顺序移动。`agent.select {"index":1}` 总是跳到最上面一行。
+- **当前选中的 agent** 左侧有一条主题色竖线，整行带同色浅底。鼠标移过列表时，这两个标记都会保留。
 - **每一行都容易看懂**，从左到右依次是：
   - 状态标记：等你处理时是呼吸的圆环，运行中是转动的像素圈，完成时是对勾。
   - 品牌色底块上的 agent 图标。
