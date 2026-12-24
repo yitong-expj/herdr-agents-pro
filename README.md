@@ -1,5 +1,10 @@
 # Agents Pro
 
+[![Release](https://img.shields.io/github/v/release/yitong-expj/herdr-agents-pro?style=flat-square&label=Release&color=2563eb)](https://github.com/yitong-expj/herdr-agents-pro/releases/latest)
+[![Tests](https://img.shields.io/github/actions/workflow/status/yitong-expj/herdr-agents-pro/tests.yml?branch=main&style=flat-square&label=Tests)](https://github.com/yitong-expj/herdr-agents-pro/actions/workflows/tests.yml)
+[![License](https://img.shields.io/github/license/yitong-expj/herdr-agents-pro?style=flat-square&label=License&color=147d73)](LICENSE)
+[![Herdr Mod](https://img.shields.io/badge/Herdr-Mod-7c3aed?style=flat-square)](https://herdr.dev)
+
 **English** · [中文](#中文)
 
 Never miss the agent that needs you. Agents Pro is a mod for the [Herdr](https://herdr.dev) desktop app. It turns the Agents list in the left sidebar into an inbox, shows your plan limits under it, and marks agents that started a server. On macOS it can also call you back from any app.
@@ -198,6 +203,7 @@ Mods run as trusted code, so here is what this one does:
 
 ## Notes
 
+- The Tests badge tracks the latest run on `main`. GitHub Actions runs `node --test tests/*.test.mjs experiments/*.test.mjs` on Ubuntu for branch pushes and pull requests. The four macOS desktop tests run separately. See [RECIPE.md](RECIPE.md#done-when) for instructions.
 - Tested with Herdr app 0.1.20 and 0.1.21 on macOS. Notifications, shortcuts and Usage: Herdr app 0.1.21, macOS 26. On other systems the list works and Settings says those are macOS only.
 - A shortcut another tool (Hammerspoon, Raycast…) also binds may run both; macOS only reports it when it refuses the key.
 - Times start at `<1m` after you install it, because the last state-change times are stored per mod.
@@ -418,6 +424,7 @@ Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 
 ## 说明
 
+- Tests 徽章显示 `main` 分支最近一次测试的结果。推送分支或提交拉取请求时，GitHub Actions 会在 Ubuntu 上运行 `node --test tests/*.test.mjs experiments/*.test.mjs`。4 项 macOS 桌面测试需单独运行，步骤见 [RECIPE.md](RECIPE.md#done-when)。
 - 在 macOS 上的 Herdr App 0.1.20 和 0.1.21 测试过。通知、快捷键和 Usage 在 Herdr App 0.1.21、macOS 26 上测试过。在其他系统上，列表照常可用，设置里会提示这几项只支持 macOS。
 - 如果别的工具（Hammerspoon、Raycast 等）也绑了同一个快捷键，按一次可能两边都会执行。只有 macOS 拒绝注册这个键时，设置里才会提示。
 - 刚装好时，所有 agent 的时长都从 `<1m` 开始。原因是 Herdr 按 mod 分开保存数据，这个 mod 读不到原来列表记录的时间。

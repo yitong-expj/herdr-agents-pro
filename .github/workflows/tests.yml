@@ -1,0 +1,33 @@
+# Updated: 2026-12-24 10:23
+# Version: 1.1
+# 1.1: run the portable suites and verify installer prerequisites on GitHub Actions.
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+      - name: Check the runtime paths used by the installer
+        run: |
+          test -x /usr/local/bin/node || test -x /usr/bin/node
+          python=/usr/bin/python3
+          if [ -x /usr/local/bin/python3 ]; then python=/usr/local/bin/python3; fi
+          "$python" -ISB -c 'import tomllib'
+      - name: Run tests and experiments
+        run: node --test tests/*.test.mjs experiments/*.test.mjs
