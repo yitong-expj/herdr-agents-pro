@@ -1,5 +1,6 @@
-// Updated: 2026-12-23 22:27
-// Version: 1.4
+// Updated: 2026-12-24 10:02
+// Version: 2.1
+// 2.1: use the term subagent consistently in Chinese installer messages.
 // 1.4: remove verified subagent integration settings without copying the mod.
 // 1.3: allow a new Antigravity configuration directory when only the CLI home exists.
 // 1.2: detect the local agy CLI separately from Gemini and keep third-party groups intact.
@@ -28,7 +29,7 @@ function configure(options) {
 }
 if (args[0] === "--remove-subagents") {
   if (!configure(args)) {
-    console.error("无法安全移除子代理钩子。请检查 Python 版本、钩子顺序和自定义配置。");
+    console.error("无法安全移除 subagent 钩子。请检查 Python 版本、钩子顺序和自定义配置。");
     process.exit(1);
   }
   process.exit(0);
@@ -68,7 +69,7 @@ if (!args.length) {
   for (const client of ["Codex", "Claude Code", "Antigravity"]) {
     try { install(client); }
     catch {
-      console.error(client + " 子代理未完成配置。请检查运行环境及已有的钩子设置。");
+      console.error(client + " 的 subagent 跟踪配置未完成。请检查运行环境及已有的钩子设置。");
       process.exitCode = 1;
     }
   }
