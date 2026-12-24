@@ -2,8 +2,15 @@
 // Order: waiting (blocked) > unread done > running (working) > read done (idle); same state: latest change first.
 // Unread = Herdr's own "done" (finished while you were not looking); Herdr turns it into "idle" once you look.
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-19 14:15
-// Version: 6.1
+// Updated: 2026-12-24 09:12
+// Version: 8.2
+// 8.2: share Codex task observations and recheck visibility after asynchronous hook reads.
+// 8.1: sort by cached descendant priority without materializing hidden helper rows.
+// 7.5: supply terminal lifetime and reported turn timestamps to subagent tracking.
+// 7.4: sample visible local Codex task markers alongside the hook refresh.
+// 7.3: label Antigravity children with the correct provider.
+// 7.2: label internal tasks Subagent and avoid repeating the badge for unnamed roles.
+// 7.1: show native Claude Code and Codex helpers under their owning terminal.
 // 6.1: keep the focused row's accent stripe and tint visible through hover, including helpers and the rail.
 // 5.5: sample visible-window Codex work every other reply timer tick.
 // 5.4: capture one bounded Codex reply preview after an observed completion.
@@ -31,7 +38,8 @@
 
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, terminalRows, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { appHome, agents, terminals, terminalRows, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { NativeEvents, helperTree, urgency } from "./native.js";
 import { FooterCache } from "./codex-status.js";
 import { CodexReplies } from "./codex-replies.js";
 import { titleResolver } from "./titles.js";
@@ -40,7 +48,6 @@ import { titleResolver } from "./titles.js";
 const PB = { blocked: "#E63946", working: "#D4A036", done: "#6B9A7A" };
 // The web-server badge: teal, apart from the status colors and the accent of the machine badge.
 const SERVER = "#2BA3A3";
-const rank = { blocked: 4, done: 3, working: 2, idle: 1 }; // done = unread (finished while you were not looking), idle = read
 
 // Brand tile colors by agent app / program key. The glyph is always Herdr's own program icon, so every
 // agent Herdr knows shows its icon; this table only adds the colored tile. Colors come from the icon's own
@@ -54,7 +61,6 @@ const BRANDS = {
   kimi: "#1783FF", kiro: "#9046FF", pig: "#64BE9E",
 };
 const brandOf = a => BRANDS[a.app] ?? BRANDS[a.program?.key] ?? null;
-const urgency = status => rank[status] ?? 0;
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
 
 function age(ms) {
@@ -157,8 +163,21 @@ export class AgentList {
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
 
+    this.native = new NativeEvents();
+    if (persist) cx.timer.every(1000, cx => {
+      if (this.native.busy || !window()?.visible) return;
+      this.native.busy = true;
+      cx.spawn(async cx => {
+        try {
+          const changed = await this.native.refresh(appHome() + "/data/agents-pro/native", Date.now(), terminals());
+          const local = window()?.visible && this.native.codex.sample(terminals(), panes(), terminalRows, [...this.native.events.values()], Date.now(), agents());
+          if (changed || local) cx.notify();
+        } finally { this.native.busy = false; }
+      });
+    });
     this.footers = new FooterCache(terminalRows);
-    this.replies = new CodexReplies(terminalRows);
+    this.replies = new CodexReplies(terminalRows, (t, pane, lines, now) =>
+      this.native.codex.remember(t, pane, lines, now));
     let sampleTick = false;
     if (persist) cx.timer.every(400, cx => {
       sampleTick = !sampleTick;
@@ -294,7 +313,7 @@ export class AgentList {
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     // Icon tile: brand color at ~11% fill + 45% border, Herdr's program icon on it; unknown agents get a plain tile
     const brand = brandOf(a);
-    const served = this.servers?.ports([a.address, ...members.map(m => m.terminal.address)]) ?? [];
+    const served = this.servers?.ports([a.address, ...members.filter(m => !m.native).map(m => m.terminal.address)]) ?? [];
     const tile = h_flex().id(`agent-icon-${a.address}`).size(28).flex_none().items_center().justify_center().rounded(7)
       .bg(brand ? brand + "1C" : t.background).border(1).border_color(brand ? brand + "73" : t.border)
       .child(pic ?? div().text_size(11).text_color(t.dim).child((a.program?.name ?? "?").slice(0, 1)))
@@ -344,15 +363,24 @@ export class AgentList {
       .child(svg("mods/agents-pro/icons/globe.svg").size(10).flex_none());
   }
 
-  subRow(t, parent, { terminal: k, status, lines }, shown, listed) {
-    const pic = appIcon(k.program, 14, t);
-    return agentCell(t, `helper-${parent}-${k.address}`, k.address === shown, 26).pl(28).pr(8).rounded(7).cursor_pointer()
+  subRow(t, parent, { terminal: k, status, lines, native }, shown, listed) {
+    const selected = !native && k.address === shown;
+    const pic = native ? null : appIcon(k.program, 14, t);
+    const provider = native?.app === "codex" ? "Codex" : native?.app === "antigravity" ? "Antigravity" : "Claude Code";
+    const name = native ? (/^subagent$/i.test(native.role) ? provider : native.role)
+      : k.name || k.template || k.program?.name || k.app || "Agent";
+    const id = native ? `native-${parent}-${native.key}` : `helper-${parent}-${k.address}`;
+    return agentCell(t, id, selected, 26).pl(28).pr(8).rounded(7).cursor_pointer()
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.app || "Agent"))
+      .when(Boolean(native), el => el
+        .tooltip(`${provider} · ${native.role} · ${native.ended ? "Stopped" : "Running"}\nOpen parent terminal`)
+        .child(div().flex_none().mr(6).px(4).rounded(4).bg(t.accent + "20").border_1()
+          .border_color(t.accent + "55").text_color(t.foreground).font_medium().text_size(10).line_height("14px").child("Subagent")))
+      .child(div().flex_1().min_w(0).truncate().text_color(selected ? t.foreground : t.muted).child(name))
       .child(mark(t, status, true));
   }
 
@@ -364,27 +392,10 @@ export class AgentList {
       pinned: this.flag("pin", agent.address, agent.pinned),
       parked: this.flag("park", agent.address, Boolean(labels.get(agent.address)?.[FLAGS.park])) }));
     const listed = new Map(list.map(a => [a.address, a.status]));
-    const families = new Map();
-    for (const k of all) {
-      if (!k.parent || k.state !== "live") continue;
-      if (!families.has(k.parent)) families.set(k.parent, []);
-      families.get(k.parent).push(k);
-    }
-    const tree = (parent, lead = []) => {
-      const members = families.get(parent) ?? [];
-      return members.flatMap((k, i) => {
-        const last = i === members.length - 1;
-        const status = listed.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
-        return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
-      });
-    };
-    const helpers = new Map(list.map(a => [a.address, tree(a.address)]));
-    const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
-    const status = a => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
-      .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
+    const helpers = helperTree(all, listed, this.native);
     const now = Date.now();
     this.track(list, now);
-    const top = list.filter(a => rail || a.pinned || !nested.has(a.address)).map(a => ({ agent: a, state: status(a) }));
+    const top = list.filter(a => rail || a.pinned || !helpers.nested.has(a.address)).map(a => ({ agent: a, state: helpers.priority(a) }));
     const byPriority = !groupedBySpace();
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at

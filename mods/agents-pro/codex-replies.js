@@ -1,5 +1,6 @@
-// Updated: 2026-12-18 23:54
-// Version: 1.5
+// Updated: 2026-12-24 09:12
+// Version: 2.1
+// 2.1: share validated working screens synchronously with the task marker parser.
 // 1.5: handle a compaction notice, a split status line and the pinned prompt gutter.
 // 1.4: widen the overlap window only after a plausible opening is found.
 // 1.3: follow long in-flight replies with bounded line fingerprints until completion.
@@ -118,7 +119,8 @@ function readScreen(readRows, terminal, agent, pane, limit) {
 // Never backfill idle sessions. Herdr increments turn on leaving working, even
 // for a blocked turn. Only a direct transition to a finished state qualifies.
 export class CodexReplies {
-  constructor(readRows) {
+  constructor(readRows, onWorkingScreen) {
+    this.onWorkingScreen = onWorkingScreen;
     this.readRows = readRows;
     this.entries = new Map();
     this.pending = false;
@@ -181,6 +183,7 @@ export class CodexReplies {
       const limit = entry.working && !entry.candidate ? 24 : 64;
       const lines = readScreen(this.readRows, terminal, agent, pane, limit);
       if (entry.working) {
+        if (lines) this.onWorkingScreen?.(terminal, pane, lines, now);
         entry.candidate = trackOpening(lines, agent, pane, entry.candidate, now, false);
         continue;
       }

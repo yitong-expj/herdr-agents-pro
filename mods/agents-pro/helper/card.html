@@ -2,15 +2,17 @@
 <!-- card.html: how an Agents Pro notification card looks: a compact capsule (360×54), the agent's icon in a
      ring that counts down, project and program on top, a one-line summary, the state on the right.
      The helper re-reads it for every card, so a change shows on the next card.
-     Updated: 2026-12-12 21:33
-     Version: 1.2
+     Updated: 2026-12-23 23:26
+     Version: 2.2
+     2.2: rebuild the capsule in the existing document and acknowledge its ID.
+     2.1: pause idle frames and let the helper own expiration across reused pages.
      1.2: the capsule look of the person's earlier Hammerspoon banner (herdr_toast.lua 1.8): ring countdown,
           WAITING / DONE with a dot, × on hover, brand tint from the icon's own fill.
      1.1: first version, in the list's status colors.
      Placeholders: {{state}} wait|done, {{label}} WAITING|DONE, {{brand}} "r,g,b", {{icon}} inline svg,
      {{project}} {{meta}} {{summary}} {{duration}} (seconds).
      The helper owns the mouse: the right 44px close, anywhere else runs the card's action. It calls
-     window.__hover(true|false); the page posts "expire" to webkit.messageHandlers.pm when the ring runs out. -->
+     window.__hover(true|false); window.__stop() cancels the ring before reuse. -->
 <html><head><meta charset="utf-8">
 <meta name="pm-size" content="360x54">
 <style>
@@ -48,18 +50,31 @@ html,body{margin:0;padding:0;background:transparent;overflow:hidden;-webkit-user
   <div class="side"><span class="st"><i></i>{{label}}</span><span class="x"></span></div>
 </div>
 <script>
-(function(){
+function startRing(){
   var total={{duration}}*1000,left=total,last=Date.now(),held=false,done=false,C=125.66;
   var prg=document.querySelector('.ring circle'),card=document.querySelector('.t'),tile=document.querySelector('.tile');
   if(!tile.querySelector('svg')) tile.innerHTML='<b>'+(document.querySelector('.pj span').textContent||'?').charAt(0)+'</b>';
+  var frame;
   function tick(){
-    var now=Date.now(); if(!held) left-=now-last; last=now;
-    if(left<=0){ if(!done){done=true; window.webkit.messageHandlers.pm.postMessage('expire');} return; }
-    prg.style.strokeDashoffset=(C*(1-left/total)).toFixed(2);
-    requestAnimationFrame(tick);
+    if(done || held) return;
+    var now=Date.now(); left-=now-last; last=now;
+    prg.style.strokeDashoffset=(C*(1-Math.max(0,left)/total)).toFixed(2);
+    if(left>0) frame=requestAnimationFrame(tick);
   }
-  window.__hover=function(on){ held=on; if(!on) last=Date.now(); card.classList.toggle('hov',on); };
-  requestAnimationFrame(tick);
-})();
+  window.__stop=function(){done=true;cancelAnimationFrame(frame);};
+  window.__hover=function(on){
+    held=on; card.classList.toggle('hov',on);
+    cancelAnimationFrame(frame);
+    if(!on && !done){last=Date.now();tick();}
+  };
+  tick();
+}
+window.__setCard=function(body,id){
+  window.__stop();
+  document.body.innerHTML=body;
+  startRing();
+  window.webkit.messageHandlers.pm.postMessage(id);
+};
+startRing();
 </script>
 </body></html>

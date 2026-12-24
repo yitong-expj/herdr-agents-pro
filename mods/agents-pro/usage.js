@@ -1,8 +1,9 @@
 // agents-pro/usage.js: the Usage block at the bottom of the Agents list, under Parked.
 // Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi, one group per agent, as the helper last fetched
 // them (data/agents-pro/usage.json). On by default, until the person turns Usage off in Settings; macOS only.
-// Updated: 2026-12-18 16:59
-// Version: 2.3
+// Updated: 2026-12-23 23:26
+// Version: 3.1
+// 3.1: skip polling the usage files while the window is hidden.
 // 2.3: use detectUsageAgents so empty/all-disabled Usage messages only consider agents installed on this Mac.
 // 2.2: support per-agent Usage switches (usageAgents), filter disabled agents from block and collapsed summary,
 //      and export USAGE_NAMES / usageIcon for Settings.
@@ -21,7 +22,7 @@
 
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents } from "herdr";
+import { agents, window } from "herdr";
 import { mkdir, readFile, writeFile } from "fs/promises";
 import { DIR, USAGE_AGENTS, detectUsageAgents, loadPrefs, supported } from "./alerts.js";
 
@@ -95,7 +96,7 @@ export class UsagePanel {
   // Every 0.5 s: is Usage on (the Settings dialog is another instance, so settings.json is read again),
   // and what did the helper last write. Redraws on a change, and every 30 s for the times.
   poll(cx) {
-    if (this.busy) return;
+    if (this.busy || window()?.visible === false) return;
     this.busy = true;
     cx.spawn(async cx => {
       try {

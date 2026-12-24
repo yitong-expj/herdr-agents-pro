@@ -4,8 +4,10 @@
 // helper/helper.js, a script for macOS's own JavaScript for Automation: this module starts it with
 // /usr/bin/osascript in the background and talks to it through files in data/agents-pro/.
 // Nothing to build or install. The mod itself never goes online; the helper does only for Usage.
-// Updated: 2026-12-18 23:19
-// Version: 3.6
+// Updated: 2026-12-24 09:10
+// Version: 5.1
+// 5.1: skip idle preference reads, identify reported transitions and check card responsiveness on demand.
+// 4.1: share concurrent liveness checks and confirm startup after replacing an older helper.
 // 3.6: use the same bounded Codex footer fallback in notification cards.
 // 3.5: include the matching terminal's current status message in notification summaries.
 // 3.4: use the same session title for cards and sidebar rows.
@@ -213,9 +215,15 @@ export async function setAppKey(name, keys) {
 }
 
 // The helper's own report, or null when it isn't running.
-export async function status() {
+let checking = null;
+export function status() {
+  if (!checking) checking = checkStatus().finally(() => { checking = null; });
+  return checking;
+}
+async function checkStatus() {
   try {
     const s = JSON.parse(await readFile(`${DIR()}/status.json`, "utf8"));
+    if (!Number.isSafeInteger(s?.pid) || s.pid <= 1) return null;
     return (await run("/bin/kill", ["-0", String(s.pid)])).code === 0 ? s : null;
   } catch { return null; }
 }
@@ -225,9 +233,13 @@ async function sourceVersion() {
 }
 
 async function stop(pid) {
+  if ((await checkStatus())?.pid !== pid) return;
   await run("/bin/kill", [String(pid)]);
-  for (let i = 0; i < 20 && (await run("/bin/kill", ["-0", String(pid)])).code === 0; i++) {
-    await run("/bin/sleep", ["0.1"]);
+  // The old helper can be blocked in WebKit. Do not lose the replacement to its file lock.
+  const deadline = Date.now() + 20000;
+  while ((await run("/bin/kill", ["-0", String(pid)])).code === 0) {
+    if (Date.now() >= deadline) throw new Error("The previous helper is still shutting down.");
+    await run("/bin/sleep", ["0.2"]);
   }
 }
 
@@ -250,12 +262,19 @@ async function apply() {
   // The Swift helper of 1.4 and before left its build here; the script needs none.
   for (const old of ["agents-pro-helper", "agents-pro-helper.new"]) await unlink(`${DIR()}/${old}`).catch(() => {});
   // A helper of another version (an older script, or the Swift one) is stopped, so the start below runs this one.
-  const running = await status();
-  if (running && running.version !== await sourceVersion()) await stop(running.pid);
-  // A second copy exits at once (one helper per folder), so starting it again is harmless.
+  const version = await sourceVersion();
+  if (!version) throw new Error("Cannot read the helper version.");
+  const running = await checkStatus();
+  if (running?.version === version) return { ok: true, state: "on" };
+  if (running) await stop(running.pid);
+  // A concurrent launch in another window is serialized by the helper's file lock.
   // $PPID is the process that ran /bin/sh: this Herdr. The helper follows that one when several are open.
   await run("/bin/sh", ["-c", `/usr/bin/osascript -l JavaScript ${q(HELPER())} --dir ${q(DIR())} --template ${q(`${SRC()}/card.html`)} --herdr-pid "$PPID" >/dev/null 2>&1 &`]);
-  return { ok: true, state: "on" };
+  for (let i = 0; i < 25; i++) {
+    await run("/bin/sleep", ["0.2"]);
+    if ((await checkStatus())?.version === version) return { ok: true, state: "on" };
+  }
+  throw new Error("The helper did not report a successful start.");
 }
 
 let queue = Promise.resolve();
@@ -265,10 +284,14 @@ export function ensure() {
   return next;
 }
 
+let starting = null;
 export async function sendCard(card) {
   await mkdir(`${DIR()}/inbox`, { recursive: true });
   await writeFile(`${DIR()}/inbox/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`, JSON.stringify(card));
-  if (!(await status())) await ensure();
+  if (!(await status())) {
+    if (!starting) starting = ensure().finally(() => { starting = null; });
+    await starting;
+  }
 }
 
 export function cardFor(a) {
@@ -285,8 +308,23 @@ export function cardFor(a) {
   };
 }
 
-// Address -> the last status a copy of this mod acted on, in data/agents-pro/seen.json. Several
-// copies (layouts, windows) watch the same agents; the first to see a change claims it, so one change makes one card.
+// A running PID doesn't mean the main loop can service cards. Use the existing inbox
+// scan as an on-demand acknowledgement. Leave the native notice visible on failure.
+export async function cardsResponding(cx) {
+  const path = `${DIR()}/inbox/.probe-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  try {
+    await writeFile(path, "");
+    for (let i = 0; i < 3; i++) {
+      await cx.sleep(200);
+      if (!(await exists(path))) return true;
+    }
+  } catch {}
+  await unlink(path).catch(() => {});
+  return false;
+}
+
+// Address -> last transition. This avoids most duplicate submissions. Concurrent
+// reads can still see the same previous state, so the helper checks the event too.
 async function claimed() {
   try {
     const v = JSON.parse(await readFile(`${DIR()}/seen.json`, "utf8"));
@@ -317,21 +355,22 @@ export class Watcher {
     const list = agents();
     const last = this.last;
     this.last = new Map(list.map(a => [a.address, a.status]));
-    // Re-read each time: the dialog that changes the settings is another instance.
-    if (!last || !(await loadPrefs()).cards) return;
+    if (!last) return;
     const changed = list.filter(a => last.get(a.address) !== undefined && last.get(a.address) !== a.status);
-    if (!changed.length) return;
+    if (!changed.length || !(await loadPrefs()).cards) return;
     const seen = await claimed();
     const w = window();
     let dirty = false;
     for (const a of changed) {
-      if (seen[a.address] === a.status) continue;
-      seen[a.address] = a.status;
+      const since = Number.isSafeInteger(a.since) && a.since > 0 ? a.since : null;
+      const transition = since ? a.status + "@" + since : a.status;
+      if (seen[a.address] === transition) continue;
+      seen[a.address] = transition;
       dirty = true;
       // "done" is Herdr's unread state: it already means "finished while you weren't looking".
       // "blocked" is skipped only when you are looking at that very agent.
       const looking = w?.active && w?.visible && a.focused;
-      if (a.status === "done" || (a.status === "blocked" && !looking)) sendCard(cardFor(a));
+      if (a.status === "done" || (a.status === "blocked" && !looking)) sendCard({ ...cardFor(a), since });
     }
     if (!dirty) return;
     for (const address of Object.keys(seen)) if (!this.last.has(address)) delete seen[address];

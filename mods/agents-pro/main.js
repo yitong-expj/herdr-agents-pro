@@ -1,7 +1,9 @@
 // agents-pro/main.js: the Agents list block (Agents part of Herdr's sheet-side, on its own)
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-18 17:04
-// Version: 5.3
+// Updated: 2026-12-23 21:36
+// Version: 6.2
+// 6.2: leave subagent setup to installation, with no runtime prompts or trust polling.
+// 6.1: add a dismissible Codex subagent hook reminder and review guide.
 // 5.3: call openOverlay synchronously in gear on_click (using cached usage.installed for height) so clicks never drop.
 // 5.2: size Settings dialog to match the number of locally installed Usage agents and pass foundAgents.
 // 5.1: the Settings dialog is 790 / 750 for the per-agent Usage switch grid.
@@ -95,7 +97,8 @@ export default class AgentsPro extends View {
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!narrow, el => el.child(h_flex().h(30).flex_none().px(8).mx(8).mt(6).items_center().justify_between()
         .text_size(11.5).font_medium().text_color(t.dim).child(this.title(t))
-        .child(h_flex().gap(2).items_center().child(sort).child(gear))))
+        .child(h_flex().gap(2).items_center()
+          .child(sort).child(gear))))
       .when(!narrow && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))

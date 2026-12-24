@@ -2,15 +2,16 @@
 // ("toast": "agents-pro" at the layout's root). It draws them like Herdr's shipped `toast` mod, except
 // an agent's own notice ("<Agent> finished" / "<Agent> needs you") while a card shows it already.
 // Modified from the toast mod shipped with Herdr 0.1.20 (Apache-2.0).
-// Updated: 2026-12-13 16:05
-// Version: 1.1
+// Updated: 2026-12-24 09:10
+// Version: 2.1
+// 2.1: keep the original notice when the helper can't service the inbox.
 // 1.1: first version. A notice whose action is agent.focus closes at once when cards are on, on macOS,
 //      and the helper runs; any other notice, or that one when cards can't show, looks like Herdr's own.
 
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, props, run } from "herdr";
-import { loadPrefs, status, supported } from "./alerts.js";
+import { cardsResponding, loadPrefs, supported } from "./alerts.js";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
@@ -28,10 +29,9 @@ export class Toast {
     this.shown = !isAgentNotice(p);
     if (this.shown) return;
     // Decide before drawing anything, so a notice the card covers never flashes.
-    // status() runs /bin/kill -0, so it is asked only once cards are on (the README's promise).
     cx.spawn(async cx => {
       let covered = false;
-      try { covered = supported() && (await loadPrefs()).cards && !!(await status()); } catch {}
+      try { covered = supported() && (await loadPrefs()).cards && await cardsResponding(cx); } catch {}
       if (covered) { closeOverlay(p.overlay); return; }
       this.shown = true;
       cx.notify();

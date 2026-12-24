@@ -7,8 +7,16 @@
 // logins (read only, never renewed) and asks their services, runs /usr/bin/security for Claude's, and
 // runs `agy usage --json` for Antigravity's. When Claude Code goes through a relay, it reads passive state
 // from the local relay tap (relay-tap.mjs) or sub2api's read-only /v1/usage, never sending /v1/messages.
-// Updated: 2026-12-18 17:14
-// Version: 4.4
+// Updated: 2026-12-24 09:22
+// Version: 6.4
+// 6.4: attach before loading and shorten the idle clock delay during first-card setup.
+// 6.3: split cold panel, WebView and document setup across turns of the shared clock.
+// 6.2: suppress duplicate reported transitions across drains and acknowledge live card probes.
+// 6.1: reuse a native WebKit completion, file reader and main-queue URLSession delegate.
+// 5.4: disable duplicate AppKit animations and avoid capturing a WebView in its own callback.
+// 5.3: measure shortcut queue time, clear dismissed content and tear down observers on exit.
+// 5.2: update the card body in place instead of repeatedly navigating a reused WebView.
+// 5.1: bound card resources and inbox work, keep valid settings, retire stale usage jobs.
 // 4.4: prefer specific message/detail fields over generic string error in apiError.
 // 4.3: per-agent Usage switches (usageAgents): skip disabled agents completely in usageTick, stop in-flight
 //      captures on toggle-off, and report usageAgents in status.json.
@@ -51,7 +59,7 @@
 //      (card.html, 360×54) slides in from the right; the brand color comes from the icon's own fill.
 //
 // config.json: { "cards": true, "hotkeys": { "top": "ctrl-alt-o" } | null, "usage": true, "usageAgents": { ... } }
-//              (polled twice a second; a missing or empty one is off)
+//              (polled twice a second; retain the last valid settings on read or parse failure)
 // inbox/*.json: { "state": "wait"|"done", "project", "meta", "summary", "icon": "/abs/file.svg"|null,
 //                 "action": { "name": "agent.focus", "args": { "terminal": ... } } | null }
 // status.json (written here): { pid, version, herdrPid, cards, usage, usageAgents, hotkeys: { top: { keys, state: "ok"|"taken"|"unsupported" } } }
@@ -75,8 +83,8 @@
 // number in JS, so its address is read from NSValue's description to match the event's data1; nor do
 // two wrappers of one window compare equal, so a click finds its card by windowNumber; and bridged
 // numbers (an event's type, a window's number) may arrive as strings, so compare them with Number().
-// Off-thread callbacks again: NSURLSession and NSFileHandle's background reads are safe only because
-// they deliver on NSOperationQueue.mainQueue (the session's delegate queue; the notification's queue).
+// NSURLSession uses the main delegate queue. Initiate NSFileHandle reads on the main run loop
+// because readInBackgroundAndNotify posts back to the thread that initiated the read.
 
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
@@ -86,7 +94,7 @@ ObjC.bindFunction('open', ['int', ['char *', 'int']]);
 ObjC.bindFunction('flock', ['int', ['int', 'int']]);
 ObjC.bindFunction('getpid', ['int', []]);
 
-const VERSION = "4.4";
+const VERSION = "6.4";
 const HERDR_BUNDLE = 'dev.herdr.app';
 const MAX_CARDS = 3, GAP = 8, MARGIN = 14, DURATION = 8;
 const SLIDE_IN = 0.28, SLIDE_OUT = 0.22, SHIFT = 0.2, CLOSE_ZONE = 44;
@@ -140,13 +148,22 @@ const guarded = (name, f) => (...a) => { try { return f(...a); } catch (e) { log
 
 function quit(why) {
   log(why);
+  for (const id of Object.keys(usage)) cancelUsage(id);
+  for (const { panel, web } of pool) {
+    if (web) {
+      web.configuration.userContentController.removeScriptMessageHandlerForName('pm');
+      web.stopLoading;
+    }
+    panel.contentView = $();
+    panel.close;
+  }
   remove(`${dataDir}/status.json`);
   $.exit(0);
 }
 
 // MARK: config and status
 
-let cardsOn = false, lastConfig;
+let cardsOn = false, lastConfig, badConfig = false;
 
 function writeStatus() {
   const keys = {};
@@ -156,10 +173,18 @@ function writeStatus() {
 
 function loadConfig() {
   const text = readText(`${dataDir}/config.json`);
-  if (text === lastConfig) return;
-  lastConfig = text;
-  let c = {};
-  try { c = JSON.parse(text ?? '{}') ?? {}; } catch (e) { log('config.json: bad JSON'); }
+  if (text === lastConfig) { badConfig = false; return; }
+  let c;
+  try { c = JSON.parse(text); } catch (e) {}
+  const object = v => v && typeof v === 'object' && !Array.isArray(v);
+  if (!object(c) || typeof c.cards !== 'boolean' || typeof c.usage !== 'boolean'
+      || !(c.hotkeys === null || (object(c.hotkeys) && Object.values(c.hotkeys).every(v => typeof v === 'string')))
+      || (c.usageAgents !== undefined && (!object(c.usageAgents) || Object.values(c.usageAgents).some(v => typeof v !== 'boolean')))) {
+    if (!badConfig) log('config.json: unavailable or invalid, waiting for valid settings');
+    badConfig = true;
+    return;
+  }
+  badConfig = false;
   const cards = c.cards === true;
   const wanted = {};
   if (c.hotkeys && typeof c.hotkeys === 'object') {
@@ -171,9 +196,14 @@ function loadConfig() {
   if (!cards && !Object.keys(wanted).length && !use) quit('all features off, helper exits');
   if (cards !== cardsOn) log(`cards ${cards ? 'on' : 'off'}`);
   cardsOn = cards;
+  if (!cardsOn) {
+    pending.clear();
+    for (const card of shown.slice()) dismiss(card);
+  }
   setHotkeys(wanted);
   setUsage(use, nextAgents);
   writeStatus();
+  lastConfig = text;
 }
 
 // MARK: Herdr
@@ -182,6 +212,8 @@ function loadConfig() {
 // `Herdr do <command> <json>` (the app binary is its CLI).
 const running = [];
 function spawn(path, args, label, t0, why) {
+  if (running.length >= 8) { log(`${why}: command limit reached`); return; }
+  if (why.startsWith('shortcut ') && running.some(r => r.why === why && r.label === label && r.task.running)) return;
   const task = $.NSTask.alloc.init;
   task.executableURL = $.NSURL.fileURLWithPath($(path));
   task.arguments = $(args);
@@ -196,7 +228,9 @@ function goToHerdr(command, t0, why) {
   // Activated directly: `open -b` from this background process returned 0 but left the other app in
   // front (macOS's cooperative activation); NSRunningApplication's activate works after a click or a hot key.
   const app = herdrApp();
-  if (app) app.activateWithOptions($.NSApplicationActivateAllWindows);
+  if (app) {
+    if (!app.activateWithOptions($.NSApplicationActivateAllWindows)) log(`${why}: activation declined`);
+  }
   else spawn('/usr/bin/open', ['-b', HERDR_BUNDLE], 'open', t0, why);
   if (command) spawn($.NSBundle.bundleWithURL(url).executablePath.js, ['do', ...command], command[0], t0, why);
 }
@@ -204,7 +238,14 @@ function goToHerdr(command, t0, why) {
 function reapTasks() {
   for (let i = running.length - 1; i >= 0; i--) {
     const r = running[i];
-    if (r.task.running) continue;
+    if (r.task.running) {
+      if (!r.stopped && Date.now() - r.t0 > 10000) {
+        r.stopped = true;
+        r.task.terminate;
+        log(`${r.why}: ${r.label} timed out`);
+      }
+      continue;
+    }
     running.splice(i, 1);
     log(`${r.why}: ${r.label} code=${r.task.terminationStatus} +${Date.now() - r.t0}ms`);
   }
@@ -235,24 +276,54 @@ function render(d) {
     state: wait ? 'wait' : 'done', label: wait ? 'WAITING' : 'DONE', brand: ic.brand, icon: ic.svg,
     project: esc(d.project), meta: esc(d.meta), summary: esc(d.summary), duration: String(DURATION),
   };
+  const template = t;
   t = t.replace(/\{\{(\w+)\}\}/g, (all, k) => (k in fields ? fields[k] : all));
-  return { html: t, size };
+  const body = template.includes('window.__setCard') ? t.match(/<body>([\s\S]*?)<script>/)?.[1] : null;
+  return { html: t, size, template, body };
 }
 
+// Only the document currently assigned to this slot may reveal its panel.
+// The helper owns expiration, including the fallback page with no ring.
 ObjC.registerSubclass({
   name: 'AgentsProMessages', superclass: 'NSObject',
   methods: {
     'userContentController:didReceiveScriptMessage:': { types: ['void', ['id', 'id']], implementation: guarded('message', (c, m) => {
-      if (ObjC.unwrap(m.body) !== 'expire') return;
-      const card = shown.find(x => x.web.isEqual(m.webView));
-      if (card) dismiss(card);
+      const id = ObjC.unwrap(m.body);
+      const card = shown.find(x => x.id === id && x.web?.isEqual(m.webView));
+      if (!card || card.ready) return;
+      card.entry.template = card.template;
+      card.retry = null;
+      card.ready = true;
+      card.left = DURATION * 1000;
+      card.last = Date.now();
+      const to = slot(shown.indexOf(card));
+      card.panel.setFrameOrigin($.NSMakePoint(screen.origin.x + screen.size.width + 4, to.y));
+      card.panel.orderFrontRegardless;
+      animate(card, to, SLIDE_IN);
     }) },
   },
 });
 const messages = $.AgentsProMessages.alloc.init;
 
-const shown = []; // newest first
-let screen = null; // visibleFrame of the screen the newest card picked
+// A JS function passed directly to WebKit is wrapped in new blocks on every call.
+// Keep one native block alive and pass it through a void NSInvocation. getObjects:range:
+// initializes a typed Ref; indices 0 and 1 belong to the receiver and selector.
+const ignoreResult = $.NSArray.arrayWithObject(ObjC.block(['void', ['id', 'id']], (result, error) => {}));
+function evaluate(web, script) {
+  const selector = $.NSSelectorFromString('evaluateJavaScript:completionHandler:');
+  const call = $.NSInvocation.invocationWithMethodSignature(web.methodSignatureForSelector(selector));
+  call.selector = selector;
+  const text = $.NSArray.arrayWithObject(script);
+  const arg = Ref();
+  text.getObjectsRange(arg, $.NSMakeRange(0, 1));
+  call.setArgumentAtIndex(arg, 2);
+  ignoreResult.getObjectsRange(arg, $.NSMakeRange(0, 1));
+  call.setArgumentAtIndex(arg, 3);
+  call.invokeWithTarget(web);
+}
+const shown = []; // newest first, including pending loads
+const pool = []; // a slot is free, showing or leaving, never duplicated
+let serial = 0, screen = null;
 
 // The screen under the pointer: where the person is looking.
 function pointerScreen() {
@@ -270,63 +341,154 @@ function slot(i) {
   return { x: screen.origin.x + screen.size.width - MARGIN - c.size.w, y: y - c.size.h };
 }
 const ease = t => 1 - Math.pow(1 - t, 3);
-// Moves a card to x,y over dur seconds (easeOutCubic), then calls done.
+// One timer for all transitions. Replacing a slot's owner cancels its old animation.
+let clock = null;
 function animate(c, to, dur, done) {
-  if (c.anim) { c.anim.invalidate; c.anim = null; }
-  const f = c.panel.frame, from = { x: f.origin.x, y: f.origin.y }, start = Date.now();
-  c.anim = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(1 / 60, true, guarded('animate', () => {
-    const p = Math.min(1, (Date.now() - start) / 1000 / dur), e = ease(p);
-    c.panel.setFrameOrigin($.NSMakePoint(from.x + (to.x - from.x) * e, from.y + (to.y - from.y) * e));
-    if (p < 1) return;
-    c.anim.invalidate; c.anim = null;
-    if (done) done();
-  }));
+  if (!c.ready) return;
+  const f = c.panel.frame;
+  c.anim = { from: { x: f.origin.x, y: f.origin.y }, to, start: Date.now(), dur, done };
+  wakeClock();
 }
-function relayout(skip) { shown.forEach((c, i) => { if (c !== skip) animate(c, slot(i), SHIFT); }); }
+function wakeClock() {
+  if (!clock) {
+    clock = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(1 / 60, true, guarded('animate', drawFrame));
+  } else if (sleeping) {
+    clock.fireDate = $.NSDate.date;
+  }
+  sleeping = false;
+}
+let sleeping = false;
+function drawFrame() {
+  const now = Date.now();
+  let cold = null;
+  for (const entry of pool) {
+    const card = entry.owner, a = card?.anim;
+    if (card?.page && !cold) cold = card;
+    if (!a) continue;
+    const p = Math.max(0, Math.min(1, (now - a.start) / (1000 * a.dur))), e = ease(p);
+    card.panel.setFrameOrigin($.NSMakePoint(a.from.x + (a.to.x - a.from.x) * e, a.from.y + (a.to.y - a.from.y) * e));
+    if (p >= 1) {
+      card.anim = null;
+      if (a.done) a.done();
+    }
+  }
+  if (cold) prepareView(cold);
+  if (!pool.some(entry => entry.owner?.anim || entry.owner?.page)) {
+    sleeping = true;
+    clock.fireDate = $.NSDate.distantFuture;
+  }
+}
+function relayout() { shown.forEach((c, i) => animate(c, slot(i), SHIFT)); }
 
-function show(d) {
-  const { html, size } = render(d);
-  const terminal = d.action?.args?.terminal ?? null;
-  // One card per agent: a newer change replaces the older card.
-  if (terminal) for (const c of shown.filter(c => c.terminal === terminal)) dismiss(c);
-  while (shown.length >= MAX_CARDS) dismiss(shown[shown.length - 1]);
-
+function acquire(size) {
+  const free = pool.find(entry => !entry.owner);
+  if (free) return free;
+  if (pool.length >= MAX_CARDS) {
+    const leaving = pool.filter(entry => entry.owner.leaving).sort((a, b) => a.owner.leaving - b.owner.leaving)[0];
+    release(leaving.owner);
+    return leaving;
+  }
   const panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, size.w, size.h),
-    $.NSWindowStyleMaskBorderless | $.NSWindowStyleMaskNonactivatingPanel, $.NSBackingStoreBuffered, false);
+    $.NSWindowStyleMaskBorderless | $.NSWindowStyleMaskNonactivatingPanel, $.NSBackingStoreBuffered, true);
   panel.level = $.NSStatusWindowLevel;
+  panel.animationBehavior = $.NSWindowAnimationBehaviorNone;
   panel.opaque = false;
   panel.backgroundColor = $.NSColor.clearColor;
   panel.hasShadow = true;
   panel.hidesOnDeactivate = false;
   panel.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorFullScreenAuxiliary
     | $.NSWindowCollectionBehaviorStationary | $.NSWindowCollectionBehaviorIgnoresCycle;
-  const cfg = $.WKWebViewConfiguration.alloc.init;
-  cfg.userContentController.addScriptMessageHandlerName(messages, 'pm');
-  const web = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, size.w, size.h), cfg);
-  web.setValueForKey(false, 'drawsBackground');
-  web.loadHTMLStringBaseURL($(html), $());
-  panel.contentView = web;
-
-  const action = d.action && typeof d.action.name === 'string' ? [d.action.name, JSON.stringify(d.action.args ?? {})] : null;
-  const card = { panel, web, size, action, terminal, hovering: false, anim: null };
-  shown.unshift(card);
-  screen = pointerScreen();
-  const to = slot(0);
-  panel.setFrameOrigin($.NSMakePoint(screen.origin.x + screen.size.width + 4, to.y));
-  panel.orderFrontRegardless;
-  animate(card, to, SLIDE_IN);
-  relayout(card);
+  const entry = { panel, web: null, size, owner: null };
+  pool.push(entry);
+  return entry;
 }
 
+// Never capture a card in a delayed callback. The next frame looks up the slot's
+// current owner, so replacing or releasing a partially built card cancels its work.
+function prepareView(card) {
+  const start = Date.now();
+  const stage = card.web ? 'load' : 'create';
+  try {
+    if (!card.web) {
+      const cfg = $.WKWebViewConfiguration.alloc.init;
+      cfg.userContentController.addScriptMessageHandlerName(messages, 'pm');
+      const size = card.size;
+      const web = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, size.w, size.h), cfg);
+      web.setValueForKey(false, 'drawsBackground');
+      card.panel.contentView = web;
+      card.entry.web = card.web = web;
+      if (pool.length === 1) clock.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(0.004);
+    } else {
+      const page = card.page;
+      card.page = null;
+      loadPage(card, page);
+    }
+  } catch (e) {
+    card.page = null;
+    dismiss(card);
+    log(`card ${stage}: ${e}`);
+  }
+  const ms = Date.now() - start;
+  if (ms >= 100) log(`slow card ${stage}: ${ms}ms`);
+}
+
+function show(d) {
+  const { html, size, template, body } = render(d);
+  const terminal = d.action?.args?.terminal ?? null;
+  const action = d.action && typeof d.action.name === 'string' ? [d.action.name, JSON.stringify(d.action.args ?? {})] : null;
+  if (terminal) for (const c of shown.filter(c => c.terminal === terminal)) dismiss(c);
+  while (shown.length >= MAX_CARDS) dismiss(shown[shown.length - 1]);
+  screen = pointerScreen();
+  const entry = acquire(size);
+  const { panel, web } = entry;
+  if (entry.size.w !== size.w || entry.size.h !== size.h) {
+    panel.setContentSize($.NSMakeSize(size.w, size.h));
+    entry.size = size;
+  }
+  const id = 'ready-' + (++serial);
+  const card = { entry, panel, web, id, size, template, action, terminal, hovering: false,
+    ready: false, anim: null, last: Date.now(), left: DURATION * 1000 };
+  entry.owner = card;
+  shown.unshift(card);
+  relayout();
+  const page = html + '<script>window.webkit.messageHandlers.pm.postMessage("' + id + '")</script>';
+  if (!web) {
+    card.page = page;
+    wakeClock();
+    if (pool.length === 1) clock.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(0.004);
+    return;
+  }
+  if (!body || template !== entry.template) return loadPage(card, page);
+  card.retry = { page, after: card.last + 1000 };
+  // Pass escaped markup as data, never as source. Reload after a WebKit process reset.
+  const js = 'window.__setCard(' + JSON.stringify(body) + ',' + JSON.stringify(id) + ')';
+  evaluate(web, $(js));
+}
+
+function loadPage(card, page) {
+  card.entry.template = null;
+  card.retry = null;
+  card.web.loadHTMLStringBaseURL($(page), $());
+}
+
+function release(card) {
+  if (card.entry.owner !== card) return;
+  card.anim = null;
+  card.panel.orderOut($());
+  if (!card.ready) card.web?.stopLoading;
+  else evaluate(card.web, $('window.__stop && window.__stop(); document.body.textContent=""'));
+  card.entry.owner = null;
+}
 function dismiss(card) {
   const i = shown.indexOf(card);
   if (i < 0) return;
   shown.splice(i, 1);
-  const f = card.panel.frame;
-  animate(card, { x: screen.origin.x + screen.size.width + 4, y: f.origin.y }, SLIDE_OUT, () => {
-    card.panel.orderOut($());
-    card.web.configuration.userContentController.removeScriptMessageHandlerForName('pm');
-  });
+  card.leaving = Date.now();
+  if (!card.ready) release(card);
+  else {
+    const f = card.panel.frame;
+    animate(card, { x: screen.origin.x + screen.size.width + 4, y: f.origin.y }, SLIDE_OUT, () => release(card));
+  }
   relayout();
 }
 
@@ -334,40 +496,82 @@ function dismiss(card) {
 const cardAt = ev => {
   if (ev.window.isNil()) return null;
   const n = Number(ev.window.windowNumber);
-  return shown.find(c => Number(c.panel.windowNumber) === n) ?? null;
+  return shown.find(c => c.ready && Number(c.panel.windowNumber) === n) ?? null;
 };
 
 // Hover: the cards' windows never become key, so WebKit gets no mouse moves; poll the pointer instead.
 function hoverTick() {
   const p = $.NSEvent.mouseLocation;
-  for (const c of shown) {
+  const now = Date.now();
+  for (const c of shown.slice()) {
+    if (!c.hovering) c.left -= Math.max(0, now - c.last);
+    c.last = now;
+    if (c.left <= 0) { dismiss(c); continue; }
+    if (!c.ready) {
+      if (c.retry && now >= c.retry.after) loadPage(c, c.retry.page);
+      continue;
+    }
     const f = c.panel.frame;
     const inside = p.x >= f.origin.x && p.x <= f.origin.x + f.size.width && p.y >= f.origin.y && p.y <= f.origin.y + f.size.height;
     if (inside === c.hovering) continue;
     c.hovering = inside;
     // WebKit calls this completion on the main thread; it must be a real function (null and $() crash).
-    c.web.evaluateJavaScriptCompletionHandler($(`window.__hover && window.__hover(${inside})`), (r, e) => {});
+    evaluate(c.web, $(`window.__hover && window.__hover(${inside})`));
   }
 }
 
 // MARK: folders
 
+// Retain only the newest candidates that can fit. Yield between WebKit loads.
+const pending = new Map();
+// The same transition can arrive in separate batches from independent windows.
+// Retain no card text. Test cards and older cores may lack a state timestamp.
+const recent = new Map();
+function duplicateCard(d, now) {
+  const terminal = d.action?.args?.terminal;
+  if (!terminal || !Number.isSafeInteger(d.since) || d.since <= 0) return false;
+  const id = JSON.stringify([terminal, d.state, d.since]);
+  const age = now - recent.get(id);
+  if (age >= 0 && age < 30000) return true;
+  recent.delete(id);
+  recent.set(id, now);
+  if (recent.size > 256) recent.delete(recent.keys().next().value);
+  return false;
+}
 function drainInbox() {
   const inbox = `${dataDir}/inbox`;
-  const names = listDir(inbox).filter(n => n.endsWith('.json') && !n.startsWith('.')).sort();
-  for (const n of names) {
+  const names = listDir(inbox).filter(n => n.startsWith('.')
+    ? /^\.probe-\d+-[a-z0-9]+$/.test(n) : n.endsWith('.json')).sort();
+  const start = Date.now();
+  for (const n of names.slice(0, 24)) {
+    if (Date.now() - start > 12) break;
     const path = `${inbox}/${n}`;
+    if (n.startsWith('.')) {
+      if (cardsOn || ageOf(path) > 3) remove(path);
+      continue;
+    }
     const text = readText(path);
     let d = null;
     if (text !== null) try { d = JSON.parse(text); } catch (e) {}
-    // The mod writes cards in place, so one may be caught half written: give it a moment.
-    if (text !== null && d === null && ageOf(path) < 2) continue;
+    // Keep file order while the mod finishes an in-place write.
+    if (d === null && ageOf(path) < 2) break;
     remove(path);
-    if (!cardsOn || text === null) continue;
-    if (d === null) { log(`bad card: ${n}`); continue; }
-    log(`card ${d.state ?? '?'}: ${d.project ?? ''}`);
-    show(d);
+    if (!cardsOn) continue;
+    if (!d || typeof d !== 'object') { log(`bad card: ${n}`); continue; }
+    if (duplicateCard(d, start)) continue;
+    const key = d.action?.args?.terminal || n;
+    pending.delete(key);
+    pending.set(key, d);
+    if (pending.size > MAX_CARDS) pending.delete(pending.keys().next().value);
   }
+  if (!cardsOn) pending.clear();
+  if (!pending.size) return;
+  const [key, d] = pending.entries().next().value;
+  pending.delete(key);
+  const t = Date.now();
+  show(d);
+  const elapsed = Date.now() - t;
+  if (elapsed >= 100) log(`slow card: ${elapsed}ms`);
 }
 
 // MARK: shortcut (Carbon: no Accessibility permission needed)
@@ -473,37 +677,88 @@ function span(sec) {
   return h >= 1 ? `${Math.round(h)}h` : `${Math.round(s / 60)}m`;
 }
 
+// URLSession delivers to the main queue. Match the task, not just its provider:
+// a cancelled task may finish after a replacement has already started.
+function currentTransfer(task) {
+  const id = Number(task.taskIdentifier);
+  for (const st of Object.values(usage)) {
+    if (st.request?.task && Number(st.request.task.taskIdentifier) === id) return st.request;
+  }
+  return null;
+}
+ObjC.registerSubclass({
+  name: 'AgentsProUsage', superclass: 'NSObject',
+  methods: {
+    'URLSession:dataTask:didReceiveData:': { types: ['void', ['id', 'id', 'id']], implementation: guarded('http data', (session, task, chunk) => {
+      const request = currentTransfer(task);
+      if (!request || !request.body) return;
+      if (Number(request.body.length) + Number(chunk.length) > MAX_USAGE_BYTES) {
+        request.body = null;
+        task.cancel;
+        return;
+      }
+      request.body.appendData(chunk);
+    }) },
+    'URLSession:task:didCompleteWithError:': { types: ['void', ['id', 'id', 'id']], implementation: guarded('http', (session, task, error) => {
+      const request = currentTransfer(task);
+      if (!request) return;
+      const { body, complete } = request;
+      request.task = request.body = request.complete = null;
+      if (!error.isNil() || !body) return complete(0, null, {});
+      const resp = task.response;
+      const status = resp.isNil() ? 0 : Number(resp.statusCode);
+      let json = null;
+      if (Number(body.length) > 0) {
+        const s = $.NSString.alloc.initWithDataEncoding(body, $.NSUTF8StringEncoding);
+        if (!s.isNil()) try { json = JSON.parse(s.js); } catch (e) {}
+      }
+      const head = {};
+      if (!resp.isNil()) {
+        const all = ObjC.deepUnwrap(resp.allHeaderFields) ?? {};
+        for (const [k, v] of Object.entries(all)) head[k.toLowerCase()] = String(v);
+      }
+      complete(status, json, head);
+    }) },
+  },
+});
+
 // One HTTPS request; done(status, json, headers) runs on the main thread (status 0: no answer; headers
 // with lowercase names).
-function http(method, url, headers, body, done) {
+function http(id, method, url, headers, body, done) {
+  const request = usage[id].request;
   if (!usageSession) {
     const cfg = $.NSURLSessionConfiguration.ephemeralSessionConfiguration;
     cfg.timeoutIntervalForRequest = 20;
-    usageSession = $.NSURLSession.sessionWithConfigurationDelegateDelegateQueue(cfg, $(), $.NSOperationQueue.mainQueue);
+    cfg.timeoutIntervalForResource = 40;
+    usageSession = $.NSURLSession.sessionWithConfigurationDelegateDelegateQueue(cfg, $.AgentsProUsage.alloc.init, $.NSOperationQueue.mainQueue);
   }
   const req = $.NSMutableURLRequest.requestWithURL($.NSURL.URLWithString($(url)));
   req.HTTPMethod = $(method);
   for (const [k, v] of Object.entries(headers)) req.setValueForHTTPHeaderField($(String(v)), $(k));
   if (body !== null) req.HTTPBody = $(JSON.stringify(body)).dataUsingEncoding($.NSUTF8StringEncoding);
-  usageSession.dataTaskWithRequestCompletionHandler(req, guarded('http', (data, resp, err) => {
-    const status = resp.isNil() ? 0 : Number(resp.statusCode);
-    let json = null;
-    if (!data.isNil() && Number(data.length) > 0) {
-      const s = $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
-      if (!s.isNil()) try { json = JSON.parse(s.js); } catch (e) {}
-    }
-    const head = {};
-    if (!resp.isNil()) {
-      const all = ObjC.deepUnwrap(resp.allHeaderFields) ?? {};
-      for (const [k, v] of Object.entries(all)) head[k.toLowerCase()] = String(v);
-    }
-    done(status, json, head);
-  })).resume;
+  request.body = $.NSMutableData.data;
+  request.complete = done;
+  request.task = usageSession.dataTaskWithRequest(req);
+  request.task.resume;
 }
 
 // Runs a command and hands its output to done(text) on the main thread, without waiting for it here.
 // opts: { env (added to this process's), cwd, timeout (s; usageTick stops it after that) }. stdin is empty.
-const capturing = []; // { task, until }
+const capturing = new Set();
+// readInBackgroundAndNotify posts on the thread that initiated the read
+// (our main run loop). Only still-active handles can consume a notification.
+ObjC.registerSubclass({
+  name: 'AgentsProReader', superclass: 'NSObject',
+  methods: {
+    'receivedChunk:': { types: ['void', ['id']], implementation: guarded('capture', n => {
+      for (const job of capturing) {
+        if (job.fh.isEqual(n.object)) return job.receive(n.userInfo.objectForKey($.NSFileHandleNotificationDataItem));
+      }
+    }) },
+  },
+});
+const reader = $.AgentsProReader.alloc.init;
+const MAX_USAGE_BYTES = 2 * 1024 * 1024;
 function capture(path, args, done, opts = {}) {
   const task = $.NSTask.alloc.init;
   task.executableURL = $.NSURL.fileURLWithPath($(path));
@@ -519,33 +774,35 @@ function capture(path, args, done, opts = {}) {
   task.standardOutput = pipe;
   task.standardError = $.NSFileHandle.fileHandleWithNullDevice;
   const fh = pipe.fileHandleForReading, center = $.NSNotificationCenter.defaultCenter;
-  let observer = null;
-  observer = center.addObserverForNameObjectQueueUsingBlock($.NSFileHandleReadToEndOfFileCompletionNotification, fh,
-    $.NSOperationQueue.mainQueue, guarded('capture', n => {
-      center.removeObserver(observer);
-      const data = n.userInfo.objectForKey($.NSFileHandleNotificationDataItem);
-      const s = data.isNil() ? $() : $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding);
-      done(s.isNil() ? '' : s.js);
-    }));
-  fh.readToEndOfFileInBackgroundAndNotify;
-  if (!task.launchAndReturnError(null)) { center.removeObserver(observer); done(''); return; }
-  capturing.push({ task, until: Date.now() + (opts.timeout ?? 30) * 1000, id: opts.id ?? null });
+  const data = $.NSMutableData.data;
+  const job = { fh, receive, id: opts.id, until: Date.now() + (opts.timeout ?? 30) * 1000, finish };
+  function finish(success, cancel = false) {
+    if (!capturing.delete(job)) return;
+    center.removeObserverNameObject(reader, $.NSFileHandleReadCompletionNotification, fh);
+    fh.closeFile;
+    if (!success && task.running) task.terminate;
+    if (cancel) return;
+    const s = success ? $.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding) : $();
+    done(s.isNil() ? '' : s.js);
+  }
+  function receive(chunk) {
+    if (chunk.isNil() || !Number(chunk.length)) return finish(!chunk.isNil());
+    if (Number(data.length) + Number(chunk.length) > MAX_USAGE_BYTES) return finish(false);
+    data.appendData(chunk);
+    fh.readInBackgroundAndNotify;
+  }
+  center.addObserverSelectorNameObject(reader, $.NSSelectorFromString('receivedChunk:'), $.NSFileHandleReadCompletionNotification, fh);
+  capturing.add(job);
+  if (!task.launchAndReturnError(null)) { pipe.fileHandleForWriting.closeFile; finish(false); return; }
+  fh.readInBackgroundAndNotify;
 }
-// Stops a command past its time (its output then ends, and done gets what came); forgets finished ones.
 function reapCaptures() {
-  for (let i = capturing.length - 1; i >= 0; i--) {
-    const c = capturing[i];
-    if (!c.task.running) { capturing.splice(i, 1); continue; }
-    if (Date.now() > c.until) { log('usage: a command ran too long, stopped'); c.task.terminate; }
+  for (const c of capturing) {
+    if (Date.now() > c.until) { log('usage: a command ran too long, stopped'); c.finish(false); }
   }
 }
 function stopCaptures(onlyId = null) {
-  for (let i = capturing.length - 1; i >= 0; i--) {
-    const c = capturing[i];
-    if (onlyId !== null && c.id !== onlyId) continue;
-    if (c.task.running) c.task.terminate;
-    capturing.splice(i, 1);
-  }
+  for (const c of capturing) if (onlyId === null || c.id === onlyId) c.finish(false, true);
 }
 // The agy CLI (Antigravity): $ANTIGRAVITY_CLI_PATH, else where its installer and Homebrew put it.
 function agyPath() {
@@ -561,22 +818,26 @@ function agyPath() {
 const TAP_DEFAULT_PORT = 47821;
 const TAP_EVERY = 15;
 const RELAY_INFO_EVERY = 300;
+function localTapSelected() {
+  const base = readJSON(`${HOME}/.claude/settings.json`)?.env?.ANTHROPIC_BASE_URL;
+  return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:\/|$)/i.test(String(base ?? '').trim());
+}
 const relayKinds = {}; // origin -> 'CRS' | 'sub2api' | null
 
 // Which relay software answers at origin: CRS's /health names itself; sub2api's says only "ok" and has /setup/status.
 function relayKind(origin, done) {
   if (origin in relayKinds) return done(relayKinds[origin]);
   const keep = k => { relayKinds[origin] = k; done(k); };
-  http('GET', `${origin}/health`, { Accept: 'application/json' }, null, (status, j) => {
+  http('claude', 'GET', `${origin}/health`, { Accept: 'application/json' }, null, (status, j) => {
     if (status === 200 && j?.service === 'claude-relay-service') return keep('CRS');
     if (status !== 200 || j?.status !== 'ok') return keep(null);
-    http('GET', `${origin}/setup/status`, { Accept: 'application/json' }, null, (s2, j2) => keep(s2 === 200 && j2?.data?.step ? 'sub2api' : null));
+    http('claude', 'GET', `${origin}/setup/status`, { Accept: 'application/json' }, null, (s2, j2) => keep(s2 === 200 && j2?.data?.step ? 'sub2api' : null));
   });
 }
 
 // sub2api's own read-only /v1/usage: the key's limits (5h, 1d, 7d, total), else the subscription's, else the balance.
 function sub2apiUsage(origin, key, done) {
-  http('GET', `${origin}/v1/usage`, { Authorization: `Bearer ${key}`, Accept: 'application/json' }, null, (status, j) => {
+  http('claude', 'GET', `${origin}/v1/usage`, { Authorization: `Bearer ${key}`, Accept: 'application/json' }, null, (status, j) => {
     if (status !== 200 || !j) return done({ status, detail: apiError(j) });
     const share = (label, used, limit, resetsAt) => (num(limit) > 0 && num(used) !== null ? { label, used: (num(used) / num(limit)) * 100, resetsAt: toMs(resetsAt) } : null);
     const names = { '5h': '5h', '1d': 'Day', '7d': 'Week' };
@@ -594,7 +855,7 @@ function sub2apiUsage(origin, key, done) {
 
 function tapUsage(c, done) {
   const state = readJSON(`${dataDir}/relay-tap-state.json`);
-  http('GET', `http://127.0.0.1:${c.tap.port}/__agents_pro_tap/health`, { Accept: 'application/json' }, null, (status, j) => {
+  http('claude', 'GET', `http://127.0.0.1:${c.tap.port}/__agents_pro_tap/health`, { Accept: 'application/json' }, null, (status, j) => {
     const kind = j?.kind ?? state?.kind ?? c.tap.kind ?? null;
     const plan = kind ? `${kind} relay` : 'Relay';
     const windows = Array.isArray(state?.windows) ? state.windows : [];
@@ -654,7 +915,7 @@ const PROVIDERS = {
     fetch(c, done) {
       if (c.tap) return tapUsage(c, done);
       if (c.relay) return relayPassiveInfo(c, done);
-      http('GET', 'https://api.anthropic.com/api/oauth/usage', {
+      http('claude', 'GET', 'https://api.anthropic.com/api/oauth/usage', {
         Authorization: `Bearer ${c.token}`, 'anthropic-beta': 'oauth-2025-04-20', Accept: 'application/json', 'User-Agent': 'claude-code/2.1',
       }, null, (status, j) => {
         if (status !== 200 || !j) return done({ status, detail: apiError(j) });
@@ -686,7 +947,7 @@ const PROVIDERS = {
     fetch(c, done) {
       const h = { Authorization: `Bearer ${c.token}`, Accept: 'application/json' };
       if (c.account) h['ChatGPT-Account-Id'] = c.account;
-      http('GET', 'https://chatgpt.com/backend-api/wham/usage', h, null, (status, j) => {
+      http('codex', 'GET', 'https://chatgpt.com/backend-api/wham/usage', h, null, (status, j) => {
         if (status !== 200 || !j) return done({ status, detail: apiError(j) });
         const rl = j.rate_limit ?? {};
         const w = x => (x && num(x.used_percent) !== null ? {
@@ -740,7 +1001,7 @@ const PROVIDERS = {
       done(e?.key ? { token: e.key, expires: toMs(e.expires_at) } : { note: 'Not signed in. Run grok login.' });
     },
     fetch(c, done) {
-      http('GET', 'https://cli-chat-proxy.grok.com/v1/billing?format=credits', {
+      http('grok', 'GET', 'https://cli-chat-proxy.grok.com/v1/billing?format=credits', {
         Authorization: `Bearer ${c.token}`, 'x-xai-token-auth': 'xai-grok-cli', Accept: 'application/json',
       }, null, (status, j) => {
         if (status !== 200 || !j) return done({ status, detail: apiError(j) });
@@ -763,7 +1024,7 @@ const PROVIDERS = {
       done(o ? { token: o.access_token, expires: toMs(o.expires_at) } : { note: 'Not signed in. Run kimi, then /login.' });
     },
     fetch(c, done) {
-      http('GET', 'https://api.kimi.com/coding/v1/usages', { Authorization: `Bearer ${c.token}`, Accept: 'application/json' }, null, (status, j) => {
+      http('kimi', 'GET', 'https://api.kimi.com/coding/v1/usages', { Authorization: `Bearer ${c.token}`, Accept: 'application/json' }, null, (status, j) => {
         if (status !== 200 || !j) return done({ status, detail: apiError(j) });
         const unit = { TIME_UNIT_MINUTE: 60, TIME_UNIT_HOUR: 3600, TIME_UNIT_DAY: 86400 };
         const row = (label, d) => {
@@ -799,7 +1060,7 @@ function setUsage(on, agents = usageAgents) {
     if (!usageOn) return;
     usageOn = false;
     log('usage off');
-    stopCaptures();
+    for (const id of Object.keys(usage)) cancelUsage(id);
     for (const id of Object.keys(usage)) delete usage[id]; // usage.json stays, as the cache
     return;
   }
@@ -817,8 +1078,7 @@ function setUsage(on, agents = usageAgents) {
   log(`usage agents: ${enabledList}`);
   for (const id of changed) {
     if (!usageAgents[id]) {
-      if (usage[id]) usage[id].busy = false;
-      stopCaptures(id);
+      cancelUsage(id);
     } else {
       usage[id] = fromCache(id);
     }
@@ -834,7 +1094,7 @@ function fromCache(id) {
   if (!c || typeof c !== 'object') return { next: 0 };
   const checked = num(c.checked);
   let every = num(c.every) ?? USAGE_EVERY[id];
-  const tapInstalled = id === 'claude' && exists(`${dataDir}/relay-tap.json`);
+  const tapInstalled = id === 'claude' && usageAgents[id] && localTapSelected();
   let next = checked && checked <= Date.now() ? checked + every * 1000 : 0;
   if (tapInstalled || (id === 'claude' && every > RELAY_INFO_EVERY)) {
     every = tapInstalled ? TAP_EVERY : Math.min(every, RELAY_INFO_EVERY);
@@ -853,17 +1113,33 @@ function failure(id, status, detail) {
   return detail ? `Error ${status}: ${detail}` : `The service answered ${status}`;
 }
 
+function cancelUsage(id) {
+  const st = usage[id];
+  if (!st) return;
+  const request = st.request;
+  st.request = null;
+  st.busy = false;
+  if (request?.task) {
+    request.task.cancel;
+    request.task = request.complete = request.body = null;
+  }
+  stopCaptures(id);
+}
+
 function fetchUsage(id, manualRefresh = false) {
   const p = PROVIDERS[id], st = usage[id], now = Date.now();
+  const request = st.request = { task: null };
+  const current = () => usage[id] === st && st.request === request && usageAgents[id];
   st.busy = true; st.started = now; st.last = now;
   const finish = (fields, wait) => {
-    if (usage[id] !== st || !usageAgents[id]) return; // Usage went off or agent was disabled meanwhile
+    if (!current()) return; // Usage went off or agent was disabled meanwhile
+    st.request = null;
     Object.assign(st, fields, { busy: false, checked: Date.now() });
     st.next = Date.now() + wait * 1000;
     writeUsage();
   };
   p.creds(guarded(`usage ${id} login`, c => {
-    if (usage[id] !== st || !usageAgents[id]) return;
+    if (!current()) return;
     // A login may set its own pace (passive tap: 15s); the UI reads it to judge staleness.
     const every = c.every ?? USAGE_EVERY[id];
     st.every = every;
@@ -878,7 +1154,7 @@ function fetchUsage(id, manualRefresh = false) {
       return finish({ passive: false, note: `Login expired. Open ${CLI[id]} to renew it.`, error: true }, every);
     }
     p.fetch(c, guarded(`usage ${id}`, r => {
-      if (usage[id] !== st || !usageAgents[id]) return;
+      if (!current()) return;
       if (r.passive) {
         st.halted = false; st.haltedToken = null; st.backoff = 0;
         return finish({
@@ -933,9 +1209,9 @@ function usageTick() {
     const found = p.found ? p.found() : p.dirs.some(d => exists(`${HOME}/${d}`));
     if (found !== !!st.found) { st.found = found; changed = true; }
     if (!found) continue;
-    if (st.busy && now - st.started > 120000) st.busy = false; // an answer that never came
+    if (st.busy && now - st.started > 120000) cancelUsage(id); // an answer that never came
     if (asked && (!st.backoff || st.halted)) {
-      const gap = st.passive || (id === 'claude' && exists(`${dataDir}/relay-tap.json`)) ? 0 : USAGE_GAP[id] * 1000;
+      const gap = id === 'claude' && localTapSelected() ? 0 : USAGE_GAP[id] * 1000;
       st.next = Math.min(st.next, (st.last ?? 0) + gap);
     }
     if (!st.busy && now >= st.next) fetchUsage(id, asked);
@@ -986,7 +1262,13 @@ function run(argv) {
     if (Number(ev.subtype) !== 6) return ev;
     const addr = Number(ev.data1); // a bridged NSInteger, not a JS number
     const name = Object.keys(hotkeys).find(n => hotkeys[n].addr === addr);
-    if (name) goToHerdr(ACTIONS[name], Date.now(), `shortcut ${name}`);
+    if (name) {
+      const received = Date.now();
+      const stamp = Number(ev.timestamp);
+      const age = Math.round((Number($.NSProcessInfo.processInfo.systemUptime) - stamp) * 1000);
+      goToHerdr(ACTIONS[name], received, `shortcut ${name}`);
+      if (stamp > 0 && age >= 0) log(`shortcut ${name} queue estimate=${age}ms`);
+    }
     else log(`shortcut: unknown hot key ${addr}`);
     return ev;
   }));
@@ -1007,8 +1289,8 @@ function run(argv) {
     tick += 1;
     if (shown.length) hoverTick();
     if (running.length) reapTasks();
-    if (tick % 2 === 0) drainInbox();
     if (tick % 5 === 0) loadConfig();
+    if (tick % 2 === 0 && (cardsOn || tick % 20 === 0)) drainInbox();
     if (tick % 10 === 0 && usageOn) usageTick();
   }));
   app.run;
