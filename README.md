@@ -215,7 +215,7 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
 
 不再错过等你处理的 agent。Agents Pro 是 [Herdr](https://herdr.dev) 桌面 App 的 mod。它把左侧栏的 Agents 列表改成收件箱，在列表下面显示套餐额度，并标出开了服务的 agent。在 macOS 上，你在别的 App 里时，它也能叫你回来。
 
-**[1.7.0 更新说明](https://github.com/yitong-expj/herdr-agents-pro/releases/tag/v1.7.0)** · 侧栏现在可以区分本机子代理与 `hc` 子终端。macOS 通知窗口会重复使用，避免长时间运行后越积越多。[从 1.6 升级](#从-16-升级) · [首次安装](#安装)
+**[1.7.0 更新说明](https://github.com/yitong-expj/herdr-agents-pro/releases/tag/v1.7.0)** · 侧栏现在可以区分本机 subagent 与 `hc` 子终端。macOS 通知窗口会重复使用，避免长时间运行后越积越多。[从 1.6 升级](#从-16-升级) · [首次安装](#安装)
 
 ## 列表
 
@@ -252,23 +252,23 @@ Apache License 2.0. This mod is modified from the `sheet-side` mod shipped with 
   - 点 `Parked` 行，展开或收起里面的 agent。
   - 收进去的 agent 不会自己出来。要移回列表，再点一次同一个按钮。
   - `Parked` 行显示里面最急的状态。里面有 agent 等你时，这一行变红。
-- **保留 Herdr 自带列表的功能**：置顶、子 agent 树、「按空间分组」排序和窄栏图标模式都还在。
+- **保留 Herdr 自带列表的功能**：置顶、子终端树、「按空间分组」排序和窄栏图标模式都还在。
 
 ### 使用 hc 启动子终端
 
 让 Herdr 列表中的主 agent 运行 `hc run --bg --name tree-demo --no-notify --rm sleep 60`。展开主行的小箭头，就能看到临时子行。这个例子不消耗模型额度。用 `hc --skill` 阅读本机完整手册。[中文操作指南](docs/hc-guide.zh-CN.md)还介绍了跨产品分工、结果汇报、人工接管和远程运行。
 
-### 原生子 agent（可选，仅限本机）
+### 跟踪 subagent（可选，仅限本机）
 
-<img src="docs/subagents.png" width="337" alt="Claude Code 下同时显示 test-runner 子终端和 Explore 子代理" />
+<img src="docs/subagents.png" width="337" alt="Claude Code 下同时显示 test-runner 子终端和 Explore subagent" />
 
 图中点击 `test-runner` 会打开独立子终端。点击 `Explore` 会回到 Claude Code。截图使用了模拟的 `Explore` 事件。
 
-Claude Code、Codex 和 Antigravity CLI 的原生子任务显示在所属终端下方。每行都有 **Subagent** 标记和角色名。缺少角色名时，显示客户端名称。琥珀色转圈表示已收到启动事件。淡绿色对勾表示已停止，不能据此判断任务成功。对勾保留 20 秒。漏掉停止事件时，转圈最多保留 2 小时。Herdr 确认终端已退出并提供起止时间后，列表会清理这段时间内的残留事件。点击子行会打开所属终端。主行的小箭头可折叠两类子行。原生子行没有独立终端、未读红点或快捷键序号。
+Claude Code、Codex 和 Antigravity CLI 在会话内启动的 subagent 会显示在所属终端下方。每行都有 **Subagent** 标记和角色名。缺少角色名时，显示客户端名称。琥珀色转圈表示已收到启动事件。淡绿色对勾表示已停止，不能据此判断任务成功。对勾保留 20 秒。漏掉停止事件时，转圈最多保留 2 小时。Herdr 确认终端已退出并提供起止时间后，列表会清理这段时间内的残留事件。点击 subagent 会回到所属终端。subagent 没有独立终端、未读红点或快捷键序号。主行的小箭头可同时折叠 subagent 和 `hc` 子终端。
 
 **安装时自动配置**
 
-运行 `node install.mjs` 后，安装程序复制 mod，补齐本机 Claude Code、Codex 和 Antigravity CLI 缺少的子代理钩子，并为 Agents Pro 的两条标准 Codex 命令写入信任记录。侧栏不显示安装提示，也没有确认按钮。新开的本机会话会使用这些配置。Claude Code 仍遵循工作区信任设置。
+运行 `node install.mjs` 后，安装程序复制 mod，补齐本机 Claude Code、Codex 和 Antigravity CLI 缺少的 subagent 钩子，并为 Agents Pro 的两条标准 Codex 命令写入信任记录。侧栏不显示安装提示，也没有确认按钮。新开的本机会话会使用这些配置。Claude Code 仍遵循工作区信任设置。
 
 请使用 Node.js 22.12 或更高版本、Python 3.11 或更高版本和默认配置目录。安装程序在 `/opt/homebrew/bin`、`/usr/local/bin` 和 `/usr/bin` 下查找运行环境。只复制 mod 时，使用 `node install.mjs --without-subagents`。以后新装客户端时，可重新运行安装程序。自定义配置可按下面的步骤手动接入。
 
@@ -285,11 +285,11 @@ Claude Code、Codex 和 Antigravity CLI 的原生子任务显示在所属终端�
 3. 选中 Agents Pro 的启动项。对照安装时的完整命令，核对无误后按 `t`。已信任但未启用时，按 Space。
 4. 按 Esc 返回。对 SubagentStop 的停止项重复操作。
 
-未启用跟踪时，Codex 仍可运行子代理。
+未启用跟踪时，Codex 仍可启动 subagent。
 
 **Antigravity CLI（agy）** 的安装程序检查 `~/.gemini/antigravity-cli`，在 `~/.gemini/config/hooks.json` 中添加一组 `agents-pro`。原有分组和停用设置保持不变。按 [Antigravity 钩子文档](https://antigravity.google/docs/hooks/?tab=cli)，使用 `SessionStart` 和 `Stop`。只有当前会话与根会话的编号不同时才显示子行，名称显示为 Antigravity。Gemini CLI 需要另外接入。
 
-**Codex 兼容处理**。钩子拿不到终端编号时，侧栏会从本机 Codex 的启动和结束标记识别子任务名。收到本轮钩子事件后，优先采用钩子。上一轮的对勾可与新任务同时显示，满 20 秒后自动消失。此功能依赖英文终端布局。窗口隐藏、向上滚动、标记换行、输出太长或任务太短时，可能漏掉。无需修改 Codex 的环境隔离设置。
+**Codex 兼容处理**。钩子拿不到终端编号时，侧栏会从本机 Codex 的启动和结束标记识别 subagent 的任务名。收到本轮钩子事件后，优先采用钩子。上一轮的对勾可与新任务同时显示，满 20 秒后自动消失。此功能依赖英文终端布局。窗口隐藏、向上滚动、标记换行、输出太长或任务太短时，可能漏掉。无需修改 Codex 的环境隔离设置。
 
 钩子需要读取 `HC_TERMINAL_ID` 并与 Herdr 共用数据目录。不导入历史记录。通过 `hc run --parent` 创建子终端不依赖这些钩子。
 
@@ -352,9 +352,9 @@ agent 经常会开一个服务，比如预览页面或开发服务器。agent �
 | 你的需求 | 运行命令 |
 | --- | --- |
 | 只升级 mod，保留客户端配置 | `node install.mjs --without-subagents` |
-| 同时配置本机子代理跟踪，另需 Python 3.11 或更新版本 | `node install.mjs` |
+| 同时配置本机 subagent 跟踪，另需 Python 3.11 或更新版本 | `node install.mjs` |
 
-添加钩子后，请新开本机 agent 会话。只升级 mod 会保留已有钩子。即使没有钩子，侧栏仍可能从可见的 Codex 窗格识别子任务。
+添加钩子后，请新开本机 agent 会话。只升级 mod 会保留已有钩子。即使没有钩子，侧栏仍可能从可见的 Codex 窗格识别 subagent。
 
 ## 安装
 
@@ -368,7 +368,7 @@ Use the mod for the agents block of my sidebar layout and as that layout's toast
 
 也可以手动安装：
 
-1. 在仓库根目录运行 `node install.mjs`，复制 mod 并配置本机子代理钩子，包括两条 Codex 信任记录。只复制 mod 时，加上 `--without-subagents`。
+1. 在仓库根目录运行 `node install.mjs`，复制 mod 并配置本机 subagent 钩子，包括两条 Codex 信任记录。只复制 mod 时，加上 `--without-subagents`。
 2. 如果你还在用 Herdr 自带的 `main` 布局，先复制一份：
    `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`
 3. 打开你的布局文件，例如 `~/.config/herdr-app/layouts/my-main.json`。找到 `"id": "agents"` 那个块，把它的 `content` 改成：
@@ -384,7 +384,7 @@ Use the mod for the agents block of my sidebar layout and as that layout's toast
 
 卸载方法：
 1. 如果之前开启了可选的本地旁路监听，先运行 `node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mjs uninstall` 还原 `~/.claude/settings.json`。
-2. 在仓库根目录运行 `node install.mjs --remove-subagents`，移除标准子代理配置。自定义配置需要手动核对相应命令和信任记录。请保留其他应用的钩子及其顺序。
+2. 在仓库根目录运行 `node install.mjs --remove-subagents`，移除标准 subagent 配置。自定义配置需要手动核对相应命令和信任记录。请保留其他应用的钩子及其顺序。
 3. 把这个块改回 `{ "mod": "sheet-side", "props": { "part": "agents" } }`。
 4. 删掉 `"toast": "agents-pro"` 这一行。
 5. 删除 `agents-pro` 文件夹。
@@ -396,15 +396,15 @@ Herdr 不会限制 mod 能做什么。下面是这个 mod 实际做的事：
 - `node install.mjs --remove-subagents` 只移除三个客户端中匹配的钩子组及核对通过的 Codex 信任记录。它保留 MOD 文件和数据。若匹配的钩子被改过、信任记录异常，或删除后会改变后续 Codex 钩子的编号，程序会在写入前停止。请先运行清理命令。手动删除钩子后，程序无法确认残留信任记录的归属。
 - **安装程序** `node install.mjs` 会读取已有客户端的 `~/.codex/hooks.json`、`~/.codex/config.toml`、`~/.claude/settings.json` 和 `~/.gemini/config/hooks.json`。这些文件可能包含其他设置。离线脚本 `helper/trust-codex.py` 核对完整命令、事件脚本指纹和文件快照。它会向 JSON 文件追加缺少的 Agents Pro 钩子组，JSON 排版可能变化。它只在 TOML 文件中写入对应的两条 `trusted_hash`。已信任的未命名命令补上名称后，只有旧指纹与去掉名称后的定义完全匹配，才会迁移信任。安装程序保留已停用的条目和其他应用的信任记录。每个文件均使用私有临时文件原子替换。安装过程不联网，也不执行钩子。使用 `--without-subagents` 可跳过这些操作。运行中的 mod 不管理钩子设置。
 
-- 列表可见时，每秒检查一次本机运行中的 Codex 窗格底部 24 行。运行期间可复用最近一次回复采样解析出的任务标记，采样距今须小于 800 毫秒。列表不缓存原始屏幕行。离开运行状态时再单独检查一次。仅在内存中保留匹配到的子任务名和状态。共享屏幕时，其他人可能看到任务名。该功能不读取回滚历史，不写入磁盘，不依赖钩子安装。
-- **原生子任务**通过可选的 Claude Code、Codex 和 agy 钩子运行 Node.js 脚本。钩子输入可能包含最终回复。脚本最多读取 4 MiB，只向 `data/agents-pro/native/` 写入角色、终端地址、客户端名、子任务标识的哈希值、事件类型和时间。列表可见时每秒检查一次，并清理已替代或过期的事件文件。列表关闭或隐藏期间，文件可能继续保留。脚本不保存消息或对话文件路径，也不联网。
+- 列表可见时，每秒检查一次本机运行中的 Codex 窗格底部 24 行。运行期间可复用最近一次回复采样解析出的任务标记，采样距今须小于 800 毫秒。列表不缓存原始屏幕行。离开运行状态时再单独检查一次。仅在内存中保留匹配到的 subagent 任务名和状态。共享屏幕时，其他人可能看到任务名。该功能不读取回滚历史，不写入磁盘，不依赖钩子安装。
+- **subagent 跟踪**使用可选的 Claude Code、Codex 和 agy 钩子运行 Node.js 脚本。钩子输入可能包含最终回复。脚本最多读取 4 MiB，只向 `data/agents-pro/native/` 写入角色、终端地址、客户端名、subagent 标识的哈希值、事件类型和时间。列表可见时每秒检查一次，并清理已替代或过期的事件文件。列表关闭或隐藏期间，文件可能继续保留。脚本不保存消息或对话文件路径，也不联网。
 - **Codex 回复摘录可能在侧栏显示私密内容。** 共享屏幕时请留意。Herdr 窗口可见时，列表每 800 毫秒最多读取一次各个工作中的 Codex 终端屏幕底部 24 行。找到候选首句后，为了跟上快速输出，读取上限提高到 64 行。回合结束后，即使窗口不可见，也可能再读取一次底部最多 64 行。其中可能包含用户输入和其他可见输出。生成过程中，列表在内存中暂存候选首句和用于核对正文行的数字指纹。核对结束后只保留本轮摘录。列表不把摘录写入文件或传给通知卡片，不请求屏幕以外的历史行，也不打开会话文件。
 - Codex 缺少可用摘录或标题时，mod 会通过 Herdr 读取对应终端视图的倒数第二行，仅提取任务进度、模型、推理强度和上下文用量。窗口可见时列表每 3 秒刷新一次。生成通知卡片时也可能读取这一行。mod 不保留原始行，不扫描聊天历史，不读取 agent 数据库，也不为此执行额外命令。
 - 状态消息可能包含回复内容。打开通知卡片后，这些内容可能出现在其他应用上方。卡片摘要会经由本地 `data/agents-pro/inbox/` 中的 JSON 文件传给 helper。helper 处理卡片时删除该文件。列表不保存消息历史。
 - 列表本身不联网。只有 Usage 会让脚本联网，而 Usage 默认开启。不想联网的话，在第一次查询之前到设置里关掉它。联网时：它向 `api.anthropic.com`（仅原生登录）、`chatgpt.com`、`cli-chat-proxy.grok.com`、`api.kimi.com` 查询套餐额度，每家用该 agent 自己的登录信息；Antigravity 的额度通过运行 `agy usage --json` 获取。Claude Code 走中转时（`~/.claude/settings.json` 里设了 `ANTHROPIC_BASE_URL`），脚本**绝不**发 `/v1/messages` 请求：只会发只读的 `GET /health`（以及 `sub2api` 的 `/setup/status` 和 `/v1/usage`），或在安装可选的本地旁路监听（`helper/relay-tap.mjs`）后，直接被动读取你真实使用 Claude Code 时留下的本地状态文件。
 - 置顶 agent 时，它调用 `hc label <terminal> herdr.pinned=1`。Herdr 自带的置顶功能用的也是这个标签。把 agent 收进 Parked 时，它调用 `hc label <terminal> agents-pro.parked=1`；移回列表时删掉这个标签。
 - 为了服务徽标（一直开启，所有平台），mod 通过 `exec` 运行 `/bin/sh -c 'ps …; lsof …; ps …'`：窗口显示时每 10 秒一次，在每台有 agent 的机器上运行（远程机器通过 Herdr）。它还用 `hc get <terminal> --json` 取得每个 agent 的进程号。最后那次 `ps` 只读取在监听端口的程序的命令行，用于悬停提示，只显示在你的屏幕上。这些都只读。它没有开关。
-- 除手动设置和本地子代理事件清理外，通知、全局快捷键和 Usage 都关掉时，列表只运行服务徽标的 `ps`、`lsof` 和 `hc get`，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子 agent 的折叠选择、还没生效的置顶，以及 Parked 文件夹和 Usage 块是否展开。
+- 除手动设置和本机 subagent 事件清理外，通知、全局快捷键和 Usage 都关掉时，列表只运行服务徽标的 `ps`、`lsof` 和 `hc get`，只写入自己的 `localStorage`，内容是各 agent 的状态变化时间、子行的折叠状态、还没生效的置顶，以及 Parked 文件夹和 Usage 块是否展开。
 - 通知和全局快捷键默认关闭，Usage 默认开启。在 macOS 上，只要有一项开着，mod 就会用系统自带的 `osascript` 在后台运行本文件夹里的脚本 `helper/helper.js`。不用下载，也不用编译。
   - 对这个脚本，mod 只在启动和停止它时用 `exec`，用到 `/bin/sh`、`/bin/kill`、`/bin/sleep`。
   - 脚本负责画卡片、监听那一个快捷键、把 Herdr 切到前台，并运行 Herdr 自带的命令行。
