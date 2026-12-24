@@ -1,5 +1,7 @@
 # 在 Herdr 里用 hc 分配任务
 
+[Agents Pro](../README.zh-CN.md) · [全部指南](README.md#中文) · [subagent 与 hc 子终端](subagents.zh-CN.md)
+
 `hc` 是 Herdr Core 的命令行工具。它能启动独立终端，让主 agent 继续工作，也能让人随时接管。下面的例子按本机 `hc 0.1.23` 编写。
 
 ## 直接交给主 agent

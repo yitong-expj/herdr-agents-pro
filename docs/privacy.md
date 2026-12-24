@@ -1,0 +1,40 @@
+# Before you install
+
+[Agents Pro](../README.md) · [All guides](README.md) · [中文](privacy.zh-CN.md)
+
+Herdr runs mods as trusted code. Review what Agents Pro can read, change and display before enabling it.
+
+## Installer and hooks
+
+- The repository installer `node install.mjs` reads `~/.codex/hooks.json`, `~/.codex/config.toml`, `~/.claude/settings.json` and `~/.gemini/config/hooks.json` for installed clients. These files can contain other settings. Its offline helper `helper/trust-codex.py` checks the commands, script digest and file snapshots. It appends missing Agents Pro hook groups to the JSON files, which can change JSON formatting. It writes only the two associated Codex `trusted_hash` values in the TOML file. A renamed command may retain its earlier review only when the previous hash matches that exact definition without its name. It leaves disabled entries and unrelated trust records alone. Each changed file is replaced atomically. There are no network calls or hook executions during setup. Use `--without-subagents` to skip this step. The running mod never manages hook settings.
+
+- `node install.mjs --remove-subagents` removes matching groups in the three clients and their verified Codex trust entries. It leaves the mod and its data in place. It stops before writing if a matching definition is modified, a trust entry is unexpected or removing a group would shift a later Codex group. Run it before manually deleting any hooks. It cannot identify trust entries whose hook definitions are already gone.
+
+- The optional **Subagent** integration runs a Node.js command from the client's hooks. A hook payload may include a final reply. The script reads up to 4 MiB of input and writes only the role, terminal address, provider, hashed child identifier, event kind and time to `data/agents-pro/native/`. The visible list checks that folder once per second and removes superseded or expired event files. Files can remain while the list is closed or hidden. No messages or transcript paths are saved. The hook does not access the network.
+
+## Screen sharing and terminal text
+
+- **Codex reply excerpts** can expose private text in the sidebar, including when sharing your screen. While the Herdr window is visible, the list can read up to 24 rows from the bottom of each working Codex terminal every 800 ms. When following a candidate sentence, that limit increases to 64 rows to handle fast output. On completion it may check up to 64 rows once, even if the window is hidden. These reads can include prompts and other visible output. During generation it keeps a candidate sentence and temporary numeric fingerprints of text lines in memory to check that successive screens overlap. Only the current excerpt remains after the check. It never writes this excerpt to disk or passes it to notification cards. It does not request scrollback or open session files.
+- For Codex rows without a useful title, the mod checks the second-to-last row in Herdr’s attached terminal view for task progress, model, reasoning effort and context use. The list refreshes these fields every three seconds while visible. A notification may check the row when it is created. The mod discards the raw line, does not scan chat history or read agent databases, and runs no extra commands for this.
+- Agent messages may contain reply text. If you enable cards, that text can appear over other apps. The card summary passes through a local JSON file in `data/agents-pro/inbox/` that the helper removes when it processes the card. The list keeps no message history.
+
+- Once per second and on leaving the working state, the visible list checks the bottom 24 active rows of attached local Codex panes for task markers. During work it can reuse markers parsed from a reply sample less than 800 ms old. No raw rows are cached. It keeps only matching child task names and state in memory. A task name can be visible when screen sharing. There is no scrollback read or disk log. This fallback runs independently of hook installation.
+
+## Network access
+
+- The list makes no network requests. Only Usage goes online, and it is on by default (turn it off in Settings before the first check if you don't want this): the script asks `api.anthropic.com` (native OAuth only), `chatgpt.com`, `cli-chat-proxy.grok.com` and `api.kimi.com` for your plan limits, each with that agent's own login, and runs `agy usage --json` for Antigravity's. If Claude Code is set to a relay (`ANTHROPIC_BASE_URL` in `~/.claude/settings.json`), it **never** sends `/v1/messages` requests: it only sends read-only `GET /health` (and for `sub2api`, `/setup/status` and `/v1/usage`), or reads passive state recorded by the opt-in local tap (`helper/relay-tap.mjs`) from your own real Claude Code traffic.
+
+[Usage settings and optional relay setup](usage.md)
+
+## Local and remote commands
+
+- To pin an agent it calls `hc label <terminal> herdr.pinned=1`, the same core label that Herdr's own pin uses. To park one it calls `hc label <terminal> agents-pro.parked=1`; moving it back removes that label.
+- For the server badge (always on, any platform), the mod runs `/bin/sh -c 'ps …; lsof …; ps …'` through `exec`, every 10 seconds while the window shows, on each machine that has agents (remote ones through Herdr), and `hc get <terminal> --json` for each agent's process id. The last `ps` reads the command lines of the listening programs only, for the tooltip; they stay on your screen. Both only read. There is no switch for it.
+- Apart from explicit setup actions and local subagent event cleanup, with notifications, the global shortcut and Usage off, the list runs only the server badge's `ps` and `lsof` and `hc get`, and writes only its own `localStorage` (state-change times, folded helpers, pending pins, whether the Parked folder and the Usage block are open).
+- Notifications and the global shortcut are off until you turn them on; Usage is on until you turn it off. On macOS, while any of them is on, the mod runs `helper/helper.js` (so, by default, as soon as the list first shows), a script in this folder, in the background with macOS's own `osascript` (nothing to download or build). For the script, the mod uses `exec` only to start and stop it (`/bin/sh`, `/bin/kill`, `/bin/sleep`). The script draws the cards, listens for the one shortcut, brings Herdr forward, and runs Herdr's own CLI. For Usage it also reads the agents' logins: `~/.codex/auth.json`, `~/.grok/auth.json`, `~/.kimi-code/` or `~/.kimi/credentials/kimi-code.json`, and Claude Code's Keychain item (through `/usr/bin/security`) or `~/.claude/.credentials.json`; and, for relays, the `env` of `~/.claude/settings.json` and the top of `~/.codex/config.toml`. It never writes them. For Antigravity it runs `agy usage --json` (with auto-update off for that run). It exits when all three are off or Herdr quits. It needs no Accessibility permission.
+- As your layout's toast mod, it draws Herdr's notices the way the shipped `toast` mod does. It hides an agent’s own notice only when cards are enabled and the helper removes a temporary empty file from `data/agents-pro/inbox/` within three checks spaced 200 ms apart. There is no extra polling while idle.
+
+## Settings and files
+
+- It keeps its settings and the script's files in `~/.config/herdr-app/data/agents-pro/`, Usage's last limits (`usage.json`) included. Only if you explicitly run `node ~/.config/herdr-app/mods/agents-pro/helper/relay-tap.mjs install`, it installs a `127.0.0.1` Node.js LaunchAgent (`~/Library/LaunchAgents/dev.herdr.agents-pro.relay-tap.plist`), backs up `~/.claude/settings.json` to `data/agents-pro/claude-settings.json.bak`, sets `env.ANTHROPIC_BASE_URL` to `http://127.0.0.1:47821`, and ensures `127.0.0.1`/`localhost` are included in any existing `NO_PROXY`/`no_proxy` env entry (`uninstall` removes the LaunchAgent and restores `env.ANTHROPIC_BASE_URL`).
+- Changing a "Shortcuts in Herdr" key rewrites only that key's line in `~/.config/herdr-app/keys.json`; it saves the old file as `data/agents-pro/keys.json.bak` first, and refuses a key you already use.
