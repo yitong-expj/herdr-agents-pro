@@ -8,7 +8,7 @@
 
 Install [Herdr desktop](https://herdr.dev) on this computer first. To have an agent do the setup, copy the [install prompt](../README.md#install).
 
-[Download 1.7.0](https://github.com/yitong-expj/herdr-agents-pro/archive/refs/tags/v1.7.0.zip), extract it and open a terminal in the folder containing `install.mjs`. Use Node.js 22.12 or later.
+[Download 1.8.0](https://github.com/yitong-expj/herdr-agents-pro/archive/refs/tags/v1.8.0.zip), extract it and open a terminal in the folder containing `install.mjs`. Use Node.js 22.12 or later.
 
 **Choose one command.** The default installer adds local hooks for detected clients and records trust for the two verified Agents Pro Codex hooks. [Review the files it changes](privacy.md).
 
@@ -48,7 +48,9 @@ On first install, connect the mod to your active layout. Back up any custom layo
 
 ## Upgrade
 
-If you use 1.6, keep your existing layout and settings. Choose one command under [Manual installation](#manual-installation). The copy-only option preserves existing hooks. Skip the layout steps if the mod is already in use.
+When upgrading from 1.6 or 1.7, keep your existing layout and settings. Choose one command under [Manual installation](#manual-installation). The copy-only option preserves existing hooks. Skip the layout steps if the mod is already in use.
+
+**New in 1.8.** Remote hook installation is on by default. To leave client configurations alone when upgrading from 1.7, use `node install.mjs --without-subagents`. If you previously saved a remote preference, it still applies.
 
 ## Uninstall
 

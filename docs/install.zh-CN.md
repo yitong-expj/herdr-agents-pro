@@ -8,7 +8,7 @@
 
 先在本机安装 [Herdr 桌面端](https://herdr.dev)。如果希望让 agent 完成安装，可直接复制[首页的安装指令](../README.zh-CN.md#安装)。
 
-[下载 1.7.0](https://github.com/yitong-expj/herdr-agents-pro/archive/refs/tags/v1.7.0.zip)，解压后在包含 `install.mjs` 的目录中打开终端。请使用 Node.js 22.12 或更新版本。
+[下载 1.8.0](https://github.com/yitong-expj/herdr-agents-pro/archive/refs/tags/v1.8.0.zip)，解压后在包含 `install.mjs` 的目录中打开终端。请使用 Node.js 22.12 或更新版本。
 
 **以下命令二选一。** 默认安装程序会为检测到的本机客户端添加钩子，并为核验通过的两条 Agents Pro Codex 钩子写入信任记录。请先查看[配置变更范围](privacy.zh-CN.md)。
 
@@ -48,7 +48,9 @@
 
 ## 升级
 
-从 1.6 升级时，保留现有布局和设置。按[手动安装](#手动安装)里的说明选择一条命令。已有钩子会保留。如果只是升级 mod，无需重复修改布局。
+从 1.6 或 1.7 升级时，保留现有布局和设置。按[手动安装](#手动安装)里的说明选择一条命令。只升级 mod 会保留已有钩子，无需重复修改布局。
+
+**1.8 默认开启远程钩子自动安装。** 从 1.7 升级时，如需保留客户端配置，请运行 `node install.mjs --without-subagents`。如果之前已保存远程自动安装偏好，原设置仍然生效。
 
 ## 卸载
 
