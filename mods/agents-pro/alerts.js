@@ -4,8 +4,11 @@
 // helper/helper.js, a script for macOS's own JavaScript for Automation: this module starts it with
 // /usr/bin/osascript in the background and talks to it through files in data/agents-pro/.
 // Nothing to build or install. The mod itself never goes online; the helper does only for Usage.
-// Updated: 2026-12-24 09:10
-// Version: 5.1
+// Updated: 2026-12-26 13:28
+// Version: 6.4
+// 6.4: isolate hook folder lookups and retain active providers on first probe errors.
+// 6.2: sample local launch paths and pass the latest probe state to Settings.
+// 6.1: sync effective Usage settings and run one-shot local setup on inventory changes.
 // 5.1: skip idle preference reads, identify reported transitions and check card responsiveness on demand.
 // 4.1: share concurrent liveness checks and confirm startup after replacing an older helper.
 // 3.6: use the same bounded Codex footer fallback in notification cards.
@@ -46,13 +49,14 @@
 //      change to "needs you" or "done" (unread) into a card.
 
 import { exists, mkdir, readFile, unlink, writeFile } from "fs/promises";
-import { agents, appHome, exec, home, panes, spaces, terminals, terminalRows, window } from "herdr";
+import { agents, appHome, exec, home, knownAgents, machines, panes, spaces, terminals, terminalRows, window } from "herdr";
+import { Inventory, runningClients, USAGE_AGENTS } from "./inventory.js";
 import { readFooter } from "./codex-status.js";
 import { titleResolver } from "./titles.js";
 
 // The global shortcut: from any app, bring Herdr forward on the agent at the top of the list.
 export const GLOBAL_DEFAULT = "ctrl-alt-o";
-export const USAGE_AGENTS = ["claude", "codex", "antigravity", "grok", "kimi"];
+export { USAGE_AGENTS };
 const OLD_DEFAULT_HOTKEY = "ctrl-alt-j";
 // The in-app shortcuts, in the order Settings shows them, and the keys.json action each one binds.
 export const APP_SHORTCUTS = ["prev", "next"];
@@ -110,35 +114,72 @@ export const setUsageAgent = (id, value) => {
   current = tidy({ ...current, usageAgents: { ...current.usageAgents, [id]: value } });
 };
 
-// Which Usage agents exist on this Mac (pure fs exists checks + live/cached agy, zero exec/network).
-export async function detectUsageAgents() {
-  try {
-    let h = "";
-    try { h = home() || ""; } catch {}
-    if (!h) h = appHome().replace(/\/\.config\/herdr-app.*$/, "");
-    const has = async p => { try { return Boolean(await exists(p)); } catch { return false; } };
-    let cachedAgy = false;
+export const inventory = new Inventory();
+const probeClients = () => inventory.scan(() => knownAgents(), agents(), supported() ? home() : null, exists);
+async function detectUsageAgents() {
+  if (inventory.installed) return inventory.installed;
+  try { return await probeClients(); } catch { return []; }
+}
+
+// Only clients missing at explicit default installation have a pending file.
+// Never run the full installer, touch remote homes or retry a consumed request.
+const folders = { claude: ".claude", codex: ".codex", antigravity: ".gemini/antigravity-cli" };
+const launchSetup = 'for n in /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do '
+  + '[ -x "$n" ] && exec "$n" "$@"; done; exit 1';
+async function finishSetup(installed) {
+  const h = home();
+  if (!h || appHome() !== h + "/.config/herdr-app") return;
+  const ready = [];
+  for (const id of installed) {
     try {
-      const u = JSON.parse(await readFile(`${DIR()}/usage.json`, "utf8"));
-      cachedAgy = u?.providers?.antigravity?.found === true;
-    } catch {}
-    let liveAgy = false;
-    try { liveAgy = agents().some(a => ["antigravity", "agy"].includes(a.program?.key)); } catch {}
-    const [claude, codex, agy1, agy2, agy3, grok, kimi1, kimi2] = await Promise.all([
-      h ? has(`${h}/.claude`) : false,
-      h ? has(`${h}/.codex`) : false,
-      h ? has(`${h}/.local/bin/agy`) : false,
-      has("/opt/homebrew/bin/agy"),
-      has("/usr/local/bin/agy"),
-      h ? has(`${h}/.grok`) : false,
-      h ? has(`${h}/.kimi`) : false,
-      h ? has(`${h}/.kimi-code`) : false,
-    ]);
-    const found = { claude, codex, antigravity: agy1 || agy2 || agy3 || cachedAgy || liveAgy, grok, kimi: kimi1 || kimi2 };
-    return USAGE_AGENTS.filter(id => found[id]);
-  } catch {
-    return [...USAGE_AGENTS];
+      if (folders[id] && await exists(DIR() + "/pending-" + id) && await exists(h + "/" + folders[id])) ready.push(id);
+    } catch { /* Inaccessible directories cannot authorize setup. */ }
   }
+  if (ready.length) {
+    const result = await run("/bin/sh", ["-c", launchSetup, "agents-pro", SRC() + "/first-run.mjs", ...ready], { timeout: 60000 });
+    if (result.code !== 0) throw new Error("Deferred setup failed");
+  }
+}
+
+// The list owns helper changes. An open Settings dialog only observes.
+export function watchClients(cx, changed, manage = false) {
+  let busy = false, lastKey, signal, next = 0, setupBusy = false, retry = 0;
+  function poll(cx) {
+    if (busy) return;
+    const now = Date.now();
+    const current = JSON.stringify([[...runningClients(agents())].sort(), machines().map(m => [m.name, m.layout]), supported()]);
+    if (now < next && signal === current) return;
+    signal = current;
+    next = now + 5000;
+    busy = true;
+    cx.spawn(async cx => {
+      try {
+        const installed = await probeClients();
+        const key = installed.join(",") + "/" + supported();
+        if (key !== lastKey) {
+          lastKey = key;
+          changed(installed);
+          cx.notify();
+          if (manage && supported()) ensure(installed);
+        }
+        if (manage && supported() && !setupBusy && now >= retry) {
+          setupBusy = true;
+          finishSetup(installed).catch(() => { retry = Date.now() + 60000; }).finally(() => { setupBusy = false; });
+        }
+      } catch {
+        // A shell failure is not an uninstall. Cards and shortcuts can start independently.
+        if (manage && supported() && lastKey === undefined) {
+          lastKey = "unknown";
+          const live = [...runningClients(agents())];
+          changed(live);
+          cx.notify();
+          ensure(live);
+        }
+      } finally { busy = false; }
+    });
+  }
+  poll(cx);
+  cx.timer.every(1000, poll);
 }
 
 export const usageEnabled = (p = current, installed = USAGE_AGENTS) => p.usage && installed.some(id => p.usageAgents[id]);
@@ -246,13 +287,16 @@ async function stop(pid) {
 // Makes the helper match the settings: writes config.json (a running helper follows it, and exits
 // when all three features are off), stops a helper of another version, and starts it.
 // Resolves to { ok, state: "off" | "on" } or { ok: false, reason: "macos" | "error", detail }.
-async function apply() {
-  await savePrefs();
+async function apply(snapshot) {
+  // A background scan must never save an old copy of the user's switches.
+  if (snapshot) await loadPrefs();
+  else await savePrefs();
   if (!supported()) return { ok: false, reason: "macos" };
   const p = prefs();
-  const installed = await detectUsageAgents();
+  const installed = snapshot ?? await detectUsageAgents();
   const usageOn = usageEnabled(p, installed);
-  const config = JSON.stringify({ cards: p.cards, hotkeys: p.hotkeyOn ? { top: p.globalKey } : null, usage: usageOn, usageAgents: p.usageAgents });
+  const usageAgents = Object.fromEntries(Object.entries(p.usageAgents ?? {}).map(([id, on]) => [id, on && installed.includes(id)]));
+  const config = JSON.stringify({ cards: p.cards, hotkeys: p.hotkeyOn ? { top: p.globalKey } : null, usage: usageOn, usageAgents });
   await mkdir(`${DIR()}/inbox`, { recursive: true });
   let old = null;
   try { old = await readFile(`${DIR()}/config.json`, "utf8"); } catch {}
@@ -278,8 +322,8 @@ async function apply() {
 }
 
 let queue = Promise.resolve();
-export function ensure() {
-  const next = queue.then(apply).catch(e => ({ ok: false, reason: "error", detail: String(e) }));
+export function ensure(snapshot) {
+  const next = queue.then(() => apply(snapshot)).catch(e => ({ ok: false, reason: "error", detail: String(e) }));
   queue = next;
   return next;
 }
@@ -332,21 +376,14 @@ async function claimed() {
   } catch { return {}; }
 }
 
-// Polled once a second by each shown Agents list. The first poll starts the helper when a feature is
-// on, and only learns the current states, so opening Herdr never replays old ones.
+// Polled once a second by each shown Agents list. The first poll only learns the current states, so opening Herdr never replays old ones.
 export class Watcher {
-  constructor() { this.last = null; this.started = false; }
+  constructor() { this.last = null; }
 
   async poll() {
     if (this.busy || !supported()) return;
     this.busy = true;
     try {
-      if (!this.started) {
-        this.started = true;
-        const p = await loadPrefs();
-        const installed = await detectUsageAgents();
-        if (p.cards || p.hotkeyOn || usageEnabled(p, installed)) ensure();
-      }
       await this.check();
     } finally { this.busy = false; }
   }

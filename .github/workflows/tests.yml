@@ -1,5 +1,6 @@
-# Updated: 2026-12-24 10:23
-# Version: 1.1
+# Updated: 2026-12-26 14:01
+# Version: 1.2
+# 1.2: run the four nested lifecycle replays alongside the portable suites.
 # 1.1: run the portable suites and verify installer prerequisites on GitHub Actions.
 name: Tests
 
@@ -30,4 +31,4 @@ jobs:
           if [ -x /usr/local/bin/python3 ]; then python=/usr/local/bin/python3; fi
           "$python" -ISB -c 'import tomllib'
       - name: Run tests and experiments
-        run: node --test tests/*.test.mjs experiments/*.test.mjs
+        run: node --test tests/*.test.mjs experiments/*.test.mjs experiments/subagents-2026-12-25/replay.test.mjs

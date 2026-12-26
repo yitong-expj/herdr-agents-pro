@@ -1,5 +1,7 @@
-# Updated: 2026-12-23 22:27
-# Version: 1.6
+# Updated: 2026-12-26 13:53
+# Version: 3.1
+# 3.1: share verified transactions with per-Core remote setup and scoped removal.
+# 2.1: pin the lifecycle handler with Core label transport.
 # 1.6: remove only exact hook groups and verified matching Codex trust entries.
 # 1.5: create missing Antigravity config directories only for a detected local CLI.
 # 1.4: install a separate Antigravity hook group with the same file safeguards.
@@ -15,7 +17,7 @@ import sys
 import tempfile
 import tomllib
 
-EVENT_SCRIPT = "a6f1267b947165fb7e321f49dcbc22acaab75f7e3b920926dc733c285e4070ef"
+EVENT_SCRIPT = "eae8ba8febccc33a2d83b760b3a4f0f3646c76e049dbda8a081079140144b1fd"
 
 
 def require(condition):
@@ -208,15 +210,18 @@ def remove_trust(raw, keys):
     return output.encode()
 
 
-def remove_subagents():
+def remove_subagents(remote=None):
     home = Path.home()
     script = home / ".config/herdr-app/mods/agents-pro/helper/native-event.mjs"
-    originals, outputs, keys = {}, {}, {}
+    managed, originals, outputs = remote or (None, {}, {})
+    keys = {}
     for app, relative, variable in (
         ("codex", ".codex/hooks.json", "CODEX_HOME"),
         ("claude-code", ".claude/settings.json", "CLAUDE_CONFIG_DIR"),
         ("antigravity", ".gemini/config/hooks.json", None),
     ):
+        if managed is not None and app not in managed:
+            continue
         path = home / relative
         if variable:
             require(not os.getenv(variable) or Path(os.environ[variable]) == path.parent)
@@ -267,6 +272,11 @@ def remove_subagents():
         raw = originals[config] = read(config, None)
         if raw is not None:
             outputs[config] = remove_trust(raw, keys)
+    if remote:
+        # Remove owned files only after clients have stopped referencing them.
+        for path in remote[1]:
+            if path.name in ("remote-hooks.json", "native-event.mjs"):
+                outputs[path] = None
     commit(originals, outputs)
 
 
@@ -285,11 +295,17 @@ def commit(originals, outputs):
     try:
         for path, data in outputs.items():
             if data != originals[path]:
-                stage(path, data)
+                if data is None:
+                    staged[path] = None
+                else:
+                    stage(path, data)
         for path, tmp in staged.items():
             for target, before in originals.items():
                 require(read(target, None) == (outputs[target] if target in committed else before))
-            os.replace(tmp, path)
+            if tmp is None:
+                path.unlink()
+            else:
+                os.replace(tmp, path)
             committed.append(path)
     except Exception:
         for path in reversed(committed):
@@ -302,10 +318,11 @@ def commit(originals, outputs):
         raise
     finally:
         for tmp in staged.values():
-            tmp.unlink(missing_ok=True)
+            if tmp is not None:
+                tmp.unlink(missing_ok=True)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:2] != ["--remote"]:
     try:
         if sys.argv[1:] == ["--remove-subagents"]:
             remove_subagents()

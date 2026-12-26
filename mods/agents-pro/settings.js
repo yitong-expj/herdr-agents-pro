@@ -1,8 +1,15 @@
 // agents-pro/settings.js: the Settings dialog behind the gear in the Agents header.
 // Turns notification cards, the global shortcut and Usage on or off, and records the shortcuts: the global one
 // (any app) and the two in-app ones (Herdr in front), each group marked with where it works.
-// Updated: 2026-12-18 17:04
-// Version: 4.4
+// Updated: 2026-12-26 14:55
+// Version: 5.7
+// 5.7: make automatic installation an explicit desktop preference on the machines page.
+// 5.6: explain hook status in the machine summary.
+// 5.5: keep a single status link below Usage and give machines their own scroll view.
+// 5.4: keep machine actions within the remote section.
+// 5.3: review native tracking per connected machine.
+// 5.2: keep newly opened Settings consistent with the active list.
+// 5.1: refresh the open provider grid when installed clients change.
 // 4.4: load detectUsageAgents inside Settings constructor task with per-step try/catch so Settings opens reliably.
 // 4.3: show only locally installed Usage agents and wrap grid slots in zero-chrome flex_1 containers so
 //      odd rows align flush with two-column rows.
@@ -48,9 +55,10 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, closeOverlay, layout, props, run } from "herdr";
 import {
-  APP_DEFAULTS, APP_SHORTCUTS, GLOBAL_DEFAULT, USAGE_AGENTS, appKeyState, boundChords, canonKeys, cardFor,
-  detectUsageAgents, ensure, loadPrefs, prefs, sendCard, setAppKey, setPref, setUsageAgent, status, supported,
+  APP_DEFAULTS, APP_SHORTCUTS, GLOBAL_DEFAULT, appKeyState, boundChords, canonKeys, cardFor,
+  watchClients, inventory, ensure, loadPrefs, prefs, sendCard, setAppKey, setPref, setUsageAgent, status, supported,
 } from "./alerts.js";
+import { RemoteHooks } from "./remote.js";
 import { USAGE_NAMES, usageIcon } from "./usage.js";
 
 const GLYPH = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
@@ -83,6 +91,8 @@ const recordAction = chord => `agents-pro-record-${[...chord].map(c => c.charCod
 
 export class Settings {
   constructor(cx) {
+    this.remotePage = !!props()?.remote;
+    this.remotes = new RemoteHooks(cx, props()?.machines ?? []);
     this.focus = cx.focus_handle();
     this.recording = null; // the shortcut being recorded: "top", "prev" or "next"
     this.hint = null;      // why the last chord pressed while recording was refused
@@ -92,13 +102,12 @@ export class Settings {
     this.appKeys = null;   // appKeyState(): what keys.json does with Previous and Next
     this.ready = false;
     this.foundAgents = null;
+    inventory.files = props()?.files ?? {};
+    if (supported()) watchClients(cx, found => { this.foundAgents = found; });
     this.chords = [];      // keys.json's chords, each bound in RECORDING_CONTEXT to recordAction(chord)
     cx.spawn(async cx => {
       try { await loadPrefs(); } catch {}
       try { this.appKeys = await appKeyState(); } catch {}
-      if (supported()) {
-        try { this.foundAgents = await detectUsageAgents(); } catch { this.foundAgents = [...USAGE_AGENTS]; }
-      }
       this.ready = true;
       cx.notify();
     });
@@ -198,11 +207,11 @@ export class Settings {
     this.apply(cx);
   }
 
-  toggle(t, id, on, flip) {
+  toggle(t, id, on, flip, local = true, ready = this.ready) {
     return h_flex().id(id).w(34).h(20).p(2).flex_none().rounded_full().cursor_pointer()
       .bg(on ? t.accent : t.input).when(on, el => el.justify_end())
-      .when(!this.ready, el => el.opacity(0.45))
-      .on_click((_e, cx) => { if (!this.ready) return; flip(); this.apply(cx); })
+      .when(!ready, el => el.opacity(0.45))
+      .on_click((_e, cx) => { if (!ready) return; flip(cx); if (local) this.apply(cx); })
       .child(div().size(16).rounded_full().bg("#FFFFFF"));
   }
 
@@ -326,6 +335,18 @@ export class Settings {
   }
 
   render(t) {
+    const rows = this.remotes.list();
+    const count = rows.filter(r => r.attention).length;
+    const online = rows.filter(r => r.state !== "offline").length;
+    const summary = count ? (count === 1 ? "Check hooks" : "Check " + count + " machines") : !online ? "Offline"
+      : rows.some(r => r.state === "checking") ? "Checking…"
+      : rows.length === 1 ? (rows[0].enabled ? "Hooks installed" : "View status")
+      : "Hooks installed on " + rows.filter(r => r.enabled).length + " of " + rows.length;
+    const page = value => (_e, cx) => {
+      this.remotePage = value;
+      this.remotes.confirm = null;
+      cx.notify();
+    };
     const p = prefs();
     const mac = supported();
     const problem = this.problem();
@@ -337,14 +358,29 @@ export class Settings {
     const root = v_flex().id("agents-pro-settings").size_full().p(16).gap(12).text_size(13)
       .track_focus(this.focus).on_key_down((e, cx) => this.key(e, cx))
       .when(Boolean(this.recording), el => el.key_context(RECORDING_CONTEXT));
-    return this.chords.reduce((el, chord) => el.on_action(recordAction(chord), (_e, cx) => this.record(chord, cx)),
+    const frame = this.chords.reduce((el, chord) => el.on_action(recordAction(chord), (_e, cx) => this.record(chord, cx)),
       root.on_action(CANCEL_ACTION, (_e, cx) => this.cancel(cx)))
       .child(h_flex().flex_none().items_center().justify_between()
-        .child(div().text_size(15).font_medium().child("Agents Pro"))
+        .child(h_flex().gap(8).items_center()
+          .when(this.remotePage && !props()?.remote, el => el.child(this.button(t, "settings-back", "‹ Back", page(false))))
+          .child(div().text_size(15).font_medium().child(this.remotePage ? "Remote machines" : "Agents Pro")))
         .child(div().id("agents-pro-settings-close").px(6).rounded(6).text_color(t.dim).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => closeOverlay(props().overlay)).child("✕")))
-      .child(v_flex().id("agents-pro-settings-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover")
+          .on_click(() => closeOverlay(props().overlay)).child("✕")));
+    if (this.remotePage) {
+      const sorted = [...rows].sort((a, b) => Number(b.attention) - Number(a.attention));
+      return frame.child(div().text_size(12).line_height("17px").text_color(t.dim)
+        .child(rows.length ? "Native subagent tracking · " + summary : "No remote machines configured"))
+        .child(v_flex().id("remote-machines").flex_1().min_h(0).gap(8).overflow_y_scrollbar().mode("hover")
+          .children(sorted.map(row => this.remotes.card(this, t, row)))
+          .when(rows.length > 0, el => el.child(this.section(t, "Auto-install hooks", null,
+            "Install hooks and two Codex trust entries on all current and future machines. Skip dismissed or removed machines.",
+            this.toggle(t, "remote-auto", this.remotes.auto === true,
+              cx => cx.spawn(cx => this.remotes.setAuto(!this.remotes.auto, cx)), false,
+              this.remotes.auto !== null && !this.remotes.saving),
+            this.remotes.saveError && div().text_size(12).child("Could not save this setting. Try again.")))));
+    }
+    return frame.child(v_flex().id("agents-pro-settings-body").flex_1().min_h(0).gap(12).overflow_y_scrollbar().mode("hover")
         .child(this.section(t, "Notifications", null,
           "A card over every app when an agent needs you, or finishes while you're away. Click it to jump to that agent.",
           this.toggle(t, "agents-pro-cards", p.cards, () => setPref("cards", !p.cards)),
@@ -366,6 +402,11 @@ export class Settings {
           "Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi under the list (for a Claude relay, read passively through the local tap).",
           this.toggle(t, "agents-pro-usage", p.usage, () => setPref("usage", !p.usage)),
           mac && this.usageRows(t, p)))
+        .when(rows.length > 0, el => el.child(h_flex().id("agents-pro-machines").flex_none().items_center()
+          .justify_between().p(12).rounded(10).bg(t.surface).cursor_pointer().hover(s => s.bg(t.hover))
+          .on_click(page(true)).child(div().font_medium().child("Remote machines"))
+          .child(h_flex().items_center().gap(5).text_size(12).text_color(count ? t.foreground : t.dim)
+            .child(summary).child(glyph("chevron-right", 12, t.dim)))))
         .when(Boolean(problem), el => el.child(div().text_size(12).line_height("17px").text_color(t.blocked ?? "#E63946").child(problem)))
         .child(div().text_size(11.5).line_height("16px").text_color(t.dim)
           .child("Only Usage goes online. It uses each agent's own login and never changes it.")));

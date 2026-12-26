@@ -16,9 +16,9 @@
 <img src="docs/list.gif" width="255" alt="Codex moves up for approval. Opening a finished session clears the red dot.">
 </td>
 <td valign="top">
-<strong>Follow a task back to its session</strong><br>
-<img src="docs/subagents.png" width="337" alt="Claude Code with a test-runner terminal and an Explore subagent"><br>
-Click <code>test-runner</code> to open its own terminal. Click the <strong>Subagent</strong> row to return to Claude Code.
+<strong>Check subagent activity</strong><br>
+<code>● 2　✓ 1</code> on a session means two native subagents are running and one stopped in the last 20 seconds.<br>
+Click an <code>hc</code> child row to open its own terminal.
 <br><br>
 <strong>Jump back from any app on macOS</strong><br>
 <img src="docs/cards.gif" width="440" alt="A notification opens the matching session. Control Option O selects the top agent."><br>
@@ -31,16 +31,17 @@ Click a card to open that session. Press <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>O</k
 - **Find a server.** Hover over the globe to see the address and command, including on remote machines.
 - **[Check plan limits on macOS](docs/usage.md).** See how much you’ve used and when each limit resets.
 
-<sub>Demo sessions and quota values are examples. The Explore event was simulated.</sub>
+<sub>Demo sessions and quota values are examples.</sub>
 
 ## Install
 
-Paste this into an agent chat in Herdr. The installer uses Node.js 22.12+ and Python 3.11+.
+Paste this into an agent chat in Herdr. The installer uses Node.js 22.12+ and Python 3.11+. If the system Python cannot load `tomllib` or is too old, the installer also checks `~/.local/bin` for Python.
 
 **[Before you install](docs/privacy.md)**
 
-- Setup enables local subagent tracking for Claude Code, Codex and Antigravity CLI. It records trust for two verified Codex commands. [Keep client settings unchanged](docs/install.md).
-- On macOS, Usage checks limits online by default using existing sign-ins. Screen sharing may expose Codex reply previews.
+- Setup enables local subagent hooks for Claude Code, Codex and Antigravity CLI and records trust for two verified Codex commands. On macOS, default setup also schedules one local setup attempt per missing client once its program and configuration folder appear, even with Usage off. Hooks publish status and a hashed child ID in Herdr terminal labels visible to connected clients. [Keep client settings unchanged](docs/install.md).
+- Agents Pro checks connected machines over Herdr. Follow the warning under Agents or open **Settings → Remote machines**. **Install hooks** authorizes one machine. **Auto-install hooks** is on by default for current and future connected machines. A saved off setting takes priority. Both include later clients and two Codex trust entries. [Remote setup and exclusions](docs/subagents.md#codex-and-remote-tracking).
+- On macOS, Usage checks limits online by default using existing sign-ins. The list and Settings follow local installs and removals. Removing a client stops its checks and keeps your switch preference. Screen sharing may expose Codex reply previews.
 
 ```text
 Read ~/.config/herdr-app/AGENTS.md and install Agents Pro from
@@ -50,7 +51,7 @@ Set the Agents block content and the layout’s toast to use agents-pro.
 Preserve my other layout settings and verify the installation.
 ```
 
-Look for the gear next to **Agents**. On macOS, use it to turn on notifications and the global shortcut. Start new local sessions to [track subagents](docs/subagents.md).
+Look for the gear next to **Agents**. On macOS, use it to turn on notifications and the global shortcut. Start new local sessions to [track subagents](docs/subagents.md). For Codex, use Herdr’s standard new tab menu.
 
 [Manual install](docs/install.md) · [Upgrade](docs/install.md#upgrade) · [Uninstall](docs/install.md#uninstall) · [All guides](docs/README.md)
 

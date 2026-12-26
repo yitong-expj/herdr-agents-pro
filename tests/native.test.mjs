@@ -1,5 +1,9 @@
-// Updated: 2026-12-24 08:50
-// Version: 2.1
+// Updated: 2026-12-26 13:59
+// Version: 4.2
+// 4.2: cover an offline Core retaining stale terminals during a remote stop.
+// 4.1: assert owner-only totals, fold counts, and connector depth for real terminals.
+// 3.2: exercise the hook executable and its private local fallback.
+// 3.1: verify label transport, expiration, reconnects and isolated terminal counts.
 // 2.1: cover lazy hc indexing, nested priority, pinned branches and cyclic snapshots.
 // 1.4: cover consecutive Codex turns, delayed sampling and orphaned lifecycle records.
 // 1.3: exercise Antigravity child IDs and local Codex marker fallback with exact expiry boundaries.
@@ -7,7 +11,7 @@
 // 1.1: exercise both native hook feeds with isolated synthetic event payloads.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,10 +85,11 @@ test("combine hc and native descendants without turning the parent into its own 
   const child = { ...terminal, address: "t8", parent: "t7", report: { app: "claude-code" }, status: "working" };
   const listed = new Map([["t7", "done"], ["t8", "blocked"]]);
   const tree = helperTree([terminal, child], listed, events);
-  assert.deepEqual(tree.get("t7").map(k => [k.terminal.address, k.native?.role, k.status, k.lines.join("")]), [
-    ["t8", undefined, "blocked", "├"], ["t8", "Plan", "idle", "│└"], ["t7", "explorer", "working", "└"]
-  ]);
-  assert.equal(tree.get("t8")[0].terminal, child);
+  assert.deepEqual(tree.get("t7"), [{ terminal: child, status: "blocked", lines: ["└"] }]);
+  assert.deepEqual(tree.get("t8"), []);
+  assert.deepEqual(tree.counts("t7"), { running: 1, stopped: 0 });
+  assert.deepEqual(tree.counts("t8"), { running: 0, stopped: 1 });
+  assert.equal(tree.counts("missing"), null);
   assert.deepEqual(helperTree([terminal], listed, new NativeEvents()).get("t7"), []);
 });
 
@@ -121,51 +126,6 @@ test("Antigravity uses only child sessions, with a private ID and the correct ow
   assert.equal(events.forTerminal(owner).length, 0);
 });
 
-function screenFixture() {
-  const owner = { ...terminal, turn: 0, rows: 40, report: { app: "codex", state: "working" } };
-  const events = new NativeEvents();
-  const pane = { terminal: "t7" };
-  const step = (now, lines, hooks = []) => {
-    const screen = ["› test", ...lines, "› Ask Codex to do anything", "", "  GPT-6 · Context 2% used", ""];
-    const read = (_, from, count) => {
-      assert.ok(count <= 24);
-      return { total: 40, rows: [...Array(40 - screen.length).fill(""), ...screen].slice(from, from + count)
-        .map(text => ({ cells: [{ text }], wrapped: false })) };
-    };
-    events.codex.sample([owner], [pane], read, hooks, now);
-    return events.forTerminal(owner);
-  };
-  return { owner, pane, step, events };
-}
-
-const started = '• Started `/root/verify_expiry`';
-const completed = '• Completed `/root/verify_expiry`';
-const working = "• Working (10s • esc to interrupt)";
-
-test("a previous turn's check never masks the next Codex screen task", () => {
-  const { owner, step, events } = screenFixture();
-  owner.status_ms = 5000;
-  const previous = { app: "codex", address: "t7", at: 4900, ended: true, role: "old" };
-  events.events.set("old", previous);
-  const rows = [started, working];
-  assert.deepEqual(step(6000, rows, [previous]).map(r => r.role), ["old", "verify_expiry"]);
-  events.events.clear();
-  assert.deepEqual(step(26000, rows).map(r => r.role), ["verify_expiry"]);
-  const current = { ...previous, at: 26500, role: "new" };
-  events.events.set("new", current);
-  assert.deepEqual(step(27000, rows, [current]).map(r => r.role), ["new"]);
-});
-
-test("a current Codex hook still owns the turn after a late first sample and expiry", () => {
-  const { owner, step, events } = screenFixture();
-  owner.status_ms = 5000;
-  const stop = { app: "codex", address: "t7", at: 5500, ended: true, role: "explorer" };
-  events.events.set("stop", stop);
-  assert.deepEqual(step(12000, [started, working], [stop]).map(r => r.role), ["explorer"]);
-  events.events.clear();
-  assert.deepEqual(step(26000, [started, working]), []);
-});
-
 test("discard orphan starts only for the matching finished local terminal lifetime", async t => {
   const { send, dir, events } = fixture(t);
   for (const address of ["t7", "t8", "t9", "ta"]) send(address, "SubagentStart", "claude-code", address, "Explore");
@@ -174,35 +134,6 @@ test("discard orphan starts only for the matching finished local terminal lifeti
   await events.refresh(dir, now, [finished, { ...finished, address: "mini/t8" },
     { ...finished, address: "t9", finished_ms: 5 }, { ...finished, address: "ta", state: "live" }]);
   assert.deepEqual(readdirSync(dir).map(file => file.split(".")[0]).sort(), ["t8", "t9", "ta"]);
-});
-
-test("Codex marker fallback follows an observed task and expires without resurrecting it", () => {
-  const { owner, step } = screenFixture();
-  assert.equal(step(5000, [started, working])[0].role, "verify_expiry");
-  assert.equal(step(5500, [started, working]).length, 1);
-  owner.report.state = "done";
-  owner.turn++;
-  assert.equal(step(6000, [started, completed])[0].ended, true);
-  assert.equal(step(25999, [started, completed]).length, 1);
-  assert.equal(step(26000, [started, completed]).length, 0);
-  owner.report.state = "working";
-  assert.equal(step(27000, [started, completed]).length, 0);
-});
-
-test("Codex screen fallback respects provider, scroll, user prompts, remote sessions and hook precedence", () => {
-  const { owner, pane, step } = screenFixture();
-  const rows = [started, working];
-  assert.equal(step(1000, [started, "› another task", working]).length, 0);
-  assert.equal(step(2000, ["  " + started, working]).length, 0);
-  pane.scroll = { from_bottom: 8 };
-  assert.equal(step(3000, rows).length, 0);
-  pane.scroll.from_bottom = 0;
-  owner.address = pane.terminal = "mini/t7";
-  assert.equal(step(4000, rows).length, 0);
-  owner.address = pane.terminal = "t7";
-  assert.equal(step(5000, rows).length, 1);
-  assert.equal(step(5500, rows, [{ app: "codex", address: "t7", at: 5500 }]).length, 0);
-  assert.equal(step(26500, rows).length, 0);
 });
 
 test("build only requested trees, preserve pinned depth and ignore native leaves for priority", () => {
@@ -222,11 +153,14 @@ test("build only requested trees, preserve pinned depth and ignore native leaves
   assert.equal(tree.priority({ address: "t75", status: "done" }), "done");
   assert.equal(reads, 0);
   const root = tree.get("t0");
-  assert.equal(root.length, 100);
-  assert.equal(root.at(-1).native.role, "review");
-  assert.equal(root.at(-1).lines.length, 100);
-  assert.equal(tree.get("t75").at(-1).lines.length, 25);
-  assert.equal(reads, 100);
+  assert.equal(root.length, 99);
+  assert.equal(root.at(-1).terminal.address, "t99");
+  assert.equal(root.at(-1).lines.length, 99);
+  assert.equal(tree.get("t75").at(-1).lines.length, 24);
+  assert.equal(tree.counts("t0"), null);
+  assert.deepEqual(tree.counts("t99"), { running: 1, stopped: 0 });
+  assert.equal(tree.counts("t99"), tree.counts("t99"));
+  assert.equal(reads, 1);
   listed.set("t99", "blocked");
   const waiting = helperTree(chain, listed, native);
   assert.equal(waiting.priority(chain[0]), "blocked");
@@ -241,4 +175,122 @@ test("skip cyclic parent edges and propagate unlisted errors through intermediat
   assert.equal(tree.nested.has("t1"), false);
   assert.equal(tree.priority({ address: "t1", status: "working" }), "blocked");
   assert.deepEqual(tree.get("t1").map(k => k.terminal.address), ["t2", "t3"]);
+});
+
+const stamp = 1798211200000;
+const key = (id, state, time = stamp, app = "c") =>
+  `agents-pro.n.${app}.${id.repeat(24)}.${time}.${state}`;
+const owner = (address, labels) => ({ ...terminal, address, labels, argv: ["codex", "--no-daemon"],
+  foreground: { argv: ["/bin/codex", "--no-daemon"] } });
+
+test("same-numbered terminals, duplicate sources and reconnects preserve independent native counts", async t => {
+  const { dir, send } = fixture(t);
+  send("a");
+  const file = readdirSync(dir)[0];
+  const [, , id, at] = file.split(".");
+  const start = `agents-pro.n.c.${id}.${at}.start`;
+  const stop = start.replace(".start", ".stop");
+  const local = owner("t7", { [start]: "1" });
+  const remote = owner("mini/t7", { [stop]: "1", [start]: "1", [key("b","start",+at)]: "1" });
+  const writes = [];
+  const n = new NativeEvents(async args => writes.push(args));
+  const list = new Map([["t7", "working"], ["mini/t7", "working"]]);
+  const tree = terms => helperTree(terms, list, n);
+  const both = [local, remote];
+  assert.equal(await n.refresh(dir, +at, both), true);
+  assert.equal(n.events.size, 3);
+  assert.deepEqual(tree(both).counts("t7"), { running: 1, stopped: 0 });
+  assert.deepEqual(tree(both).counts("mini/t7"), { running: 1, stopped: 1 });
+  assert.deepEqual(writes, [["label", "mini/t7", start + "="]]);
+  delete remote.labels[start];
+  assert.equal(await n.refresh(dir, +at, both), false);
+  await n.refresh(dir, +at + 1, [local]);
+  assert.equal(n.events.size, 1);
+  await n.refresh(dir, +at + 20000, both);
+  assert.deepEqual(tree(both).counts("mini/t7"), { running: 1, stopped: 0 });
+  assert.deepEqual(writes.at(-1), ["label", "mini/t7", stop + "="]);
+  await n.refresh(dir, +at + 7200000, both);
+  assert.equal(n.events.size, 0);
+  assert.equal(tree(both).counts("mini/t7"), null);
+});
+
+test("ignore shared Codex, unknown labels, wrong providers and older terminal lifetimes", async t => {
+  const { dir } = fixture(t);
+  const good = key("a", "start");
+  const labels = { [good]: "1", [key("e","start")]: "0", [key("b","start",stamp,"a")]: "1",
+    [key("f","start",stamp+6000)]: "1", "agents-pro.n.invalid": "1", "herdr.pinned": "1" };
+  const shared = { ...owner("t1", labels), argv: ["codex"] };
+  const replaced = { ...owner("mini/t2", labels), created_ms: stamp + 1 };
+  const native = new NativeEvents();
+  const claude = { ...owner("mini/t3", labels), report: { app: "claude" } };
+  const valid = owner("t4", labels);
+  const terms = [shared, replaced, claude, valid];
+  await native.refresh(dir, stamp, terms);
+  assert.deepEqual(terms.map(t => native.forTerminal(t).length), [0, 0, 1, 1]);
+  assert.equal(native.forTerminal(claude)[0].app, "claude-code");
+  assert.equal(native.forTerminal(valid)[0].app, "codex");
+});
+
+test("stale cleanup cannot delete a resumed child or remove unrelated labels", async t => {
+  const { dir } = fixture(t);
+  const expired = key("a","stop");
+  const resumed = key("a","start",stamp + 1);
+  const remote = owner("mini/t9", { [expired]: "1", [resumed]: "1", "herdr.pinned": "1" });
+  const attempts = [];
+  const n = new NativeEvents(async args => { attempts.push(args); throw new Error("offline"); });
+  await n.refresh(dir, stamp + 2, [remote]);
+  await n.refresh(dir, stamp + 3, [remote]);
+  assert.deepEqual(attempts, Array(2).fill(["label", "mini/t9", expired + "="]));
+  assert.equal(n.forTerminal(remote)[0].ended, false);
+});
+
+test("the hook publishes minimal arguments to the local Core and falls back on failure",
+  { skip: process.platform === "win32" }, t => {
+    const home = mkdtempSync(join(tmpdir(), "herdr label-"));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const app = join(home, "app");
+    const bin = join(home, ".local/bin");
+    mkdirSync(bin, { recursive: true });
+    const output = join(home, "label");
+    writeFileSync(join(bin, "hc"), '#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/label"\nexit "$RESULT"\n', { mode: 0o700 });
+    function send(result, event) {
+      const run = spawnSync(process.execPath, [script, "codex"], {
+        env: { HOME: home, HERDR_APP_HOME: app, HC_TERMINAL_SOCKET: "fixture", HC_TERMINAL_ID: "t7", RESULT: result },
+        input: JSON.stringify({ agent_id: "private-child", agent_type: "private-role",
+          hook_event_name: event, last_assistant_message: "private text" }),
+      });
+      assert.equal(run.status, 0);
+      assert.equal(run.stdout.length + run.stderr.length, 0);
+      return readFileSync(output, "utf8").trim().split("\n");
+    }
+    const args = send("0", "SubagentStart");
+    assert.deepEqual(args.slice(0, 2), ["label", "t7"]);
+    assert.equal(args.length, 3);
+    assert.match(args[2], /^agents-pro\.n\.c\.[a-f0-9]{24}\.\d{13}\.start=1$/);
+    assert.deepEqual(readdirSync(home).sort(), [".local", "label"]);
+    const stop = send("1", "SubagentStop");
+    assert.match(stop[2], /\.stop=1$/);
+    const files = readdirSync(join(app, "data/agents-pro/native"));
+    assert.equal(files.length, 1);
+    assert.equal(files[0], "t7.codex." + stop[2].slice("agents-pro.n.c.".length, -2) + ".json");
+  });
+
+test("cached offline terminals contribute no counts and recover a stop after reconnect", async t => {
+  const { dir } = fixture(t);
+  const local = owner("t7", { [key("a", "start")]: "1" });
+  const remote = { ...owner("mini/t7", { [key("b", "start", stamp, "g")]: "1" }), report: { app: "agy" } };
+  const writes = [];
+  const n = new NativeEvents(async args => writes.push(args));
+  const scan = (time, ready) => n.refresh(dir, stamp + time, [local, remote], new Set(ready ? ["mini"] : []));
+  await scan(0, true);
+  assert.equal(n.forTerminal(remote).length, 1);
+  await scan(1000, false);
+  assert.equal(n.forTerminal(local).length, 1);
+  assert.equal(n.forTerminal(remote).length, 0);
+  assert.deepEqual(writes, []);
+  remote.labels[key("b", "stop", stamp + 2000, "g")] = "1";
+  await scan(3000, true);
+  assert.equal(n.forTerminal(remote)[0].ended, true);
+  await scan(22000, true);
+  assert.equal(n.forTerminal(remote).length, 0);
 });

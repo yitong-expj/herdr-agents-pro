@@ -1,8 +1,10 @@
 // agents-pro/usage.js: the Usage block at the bottom of the Agents list, under Parked.
 // Plan limits of Claude Code, Codex, Antigravity, Grok and Kimi, one group per agent, as the helper last fetched
 // them (data/agents-pro/usage.json). On by default, until the person turns Usage off in Settings; macOS only.
-// Updated: 2026-12-23 23:26
-// Version: 3.1
+// Updated: 2026-12-26 13:21
+// Version: 4.2
+// 4.2: resolve live icons from local sessions only.
+// 4.1: filter cached limits by the current local inventory, even when collapsed.
 // 3.1: skip polling the usage files while the window is hidden.
 // 2.3: use detectUsageAgents so empty/all-disabled Usage messages only consider agents installed on this Mac.
 // 2.2: support per-agent Usage switches (usageAgents), filter disabled agents from block and collapsed summary,
@@ -24,18 +26,18 @@ import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, window } from "herdr";
 import { mkdir, readFile, writeFile } from "fs/promises";
-import { DIR, USAGE_AGENTS, detectUsageAgents, loadPrefs, supported } from "./alerts.js";
+import { DIR, USAGE_AGENTS, loadPrefs, supported } from "./alerts.js";
+
+import { runningClients } from "./inventory.js";
 
 const ORDER = USAGE_AGENTS;
 export const USAGE_NAMES = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", grok: "Grok", kimi: "Kimi" };
-// Program keys (and apps) Herdr gives each one, to tell which run in Herdr now.
-const KEYS = { claude: ["claude", "claude-code"], codex: ["codex"], antigravity: ["antigravity", "agy"], grok: ["grok"], kimi: ["kimi"] };
 // Herdr's own program icons, in its home folder; Grok's is one-color, so it takes the text color.
 const ICONS = { claude: "icons/claude.svg", codex: "icons/codex.svg", antigravity: "icons/antigravity.svg", grok: "icons/grok.svg", kimi: "icons/kimi.svg" };
 const TINTED = new Set(["grok"]);
 
 export function usageIcon(id, t) {
-  const live = agents().find(a => KEYS[id].includes(a.program?.key) && a.program?.icon);
+  const live = agents().find(a => a.program?.icon && runningClients([a]).has(id));
   const path = live?.program.icon ?? ICONS[id];
   const tint = live ? live.program.tint : TINTED.has(id);
   return tint ? svg(path).size(14).flex_none().text_color(t.foreground) : image(path).size(14).flex_none();
@@ -83,7 +85,6 @@ export class UsagePanel {
     this.enabled = Object.fromEntries(ORDER.map(id => [id, true]));
     this.enabledKey = "";
     this.installed = null;
-    this.installedKey = "";
     this.data = null;
     this.text = undefined;
     this.tick = 0;
@@ -105,17 +106,13 @@ export class UsagePanel {
         const enabled = p.usageAgents;
         const enabledKey = ORDER.map(id => (enabled[id] ? "1" : "0")).join("");
         const tick = Math.floor(Date.now() / 30000);
-        const installed = on && (this.installed === null || tick !== this.tick) ? await detectUsageAgents() : this.installed;
-        const installedKey = (installed ?? []).join(",");
         let text = null;
         if (on) { try { text = await readFile(`${DIR()}/usage.json`, "utf8"); } catch {} }
         const waiting = Date.now() - this.asked < 6000;
-        if (on === this.on && enabledKey === this.enabledKey && installedKey === this.installedKey && text === this.text && tick === this.tick && waiting === this.waiting) return;
+        if (on === this.on && enabledKey === this.enabledKey && text === this.text && tick === this.tick && waiting === this.waiting) return;
         this.on = on;
         this.enabled = enabled;
         this.enabledKey = enabledKey;
-        this.installed = installed;
-        this.installedKey = installedKey;
         this.text = text;
         this.tick = tick;
         this.waiting = waiting;
@@ -194,13 +191,14 @@ export class UsagePanel {
   rows(t) {
     if (!this.on) return [];
     const open = usageOpen();
-    const all = this.data?.providers ?? {};
-    const running = new Set(agents().flatMap(a => [a.program?.key, a.app]).filter(Boolean));
-    const live = id => KEYS[id].some(k => running.has(k));
-    // Agents running in Herdr first, then the rest, each in ORDER.
-    const installed = this.installed ?? ORDER;
-    const anyEnabled = installed.some(id => this.enabled[id]);
-    const ids = ORDER.filter(id => this.enabled[id] && all[id]?.found).sort((a, b) => Number(live(b)) - Number(live(a)));
+    const cached = this.data?.providers ?? {};
+    const running = runningClients(agents());
+    const live = id => running.has(id);
+    const installed = this.installed ?? [];
+    const ids = installed.filter(id => this.enabled[id]).sort((a, b) => Number(live(b)) - Number(live(a)));
+    const all = Object.fromEntries(ids.map(id => [id, cached[id]?.found ? cached[id] : {
+      note: this.data ? "Waiting for client setup" : "Checking…",
+    }]));
     const now = Date.now();
     const worst = ids.flatMap(id => {
       const p = all[id];
@@ -229,9 +227,8 @@ export class UsagePanel {
     if (!open) return [header];
     const quiet = text => div().px(8).pb(4).text_size(11.5).line_height("16px").text_color(t.dim).child(text);
     if (this.installed && !this.installed.length) return [header, quiet("No Claude Code, Codex, Antigravity, Grok or Kimi on this Mac.")];
-    if (!anyEnabled) return [header, quiet("No agents selected in Settings.")];
-    if (!this.data) return [header, quiet("Checking…")];
-    if (!ids.length) return [header, quiet("No Claude Code, Codex, Antigravity, Grok or Kimi on this Mac.")];
+    if (!this.installed) return [header, quiet("Checking…")];
+    if (!ids.length) return [header, quiet("No agents selected in Settings.")];
     return [header, ...ids.map(id => this.block(t, id, all[id], live(id), now))];
   }
 }

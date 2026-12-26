@@ -2,8 +2,15 @@
 // Order: waiting (blocked) > unread done > running (working) > read done (idle); same state: latest change first.
 // Unread = Herdr's own "done" (finished while you were not looking); Herdr turns it into "idle" once you look.
 // Modified from the sheet-side mod shipped with Herdr (Apache-2.0).
-// Updated: 2026-12-24 09:12
-// Version: 8.2
+// Updated: 2026-12-26 14:07
+// Version: 10.5
+// 10.5: retry one repaint after native transitions and refresh when visibility returns.
+// 10.4: age out native events in hidden windows without sampling terminal text.
+// 10.3: hide cached remote counts when the owning Core goes offline.
+// 10.2: keep counts legible on compact rows by moving age into the tooltip.
+// 10.1: show native activity on its owner, reserving interactive rows for hc.
+// 9.2: consume Core labels without inferring subagents from the screen.
+// 9.1: keep screen observations separate from dedicated Codex lifecycle events.
 // 8.2: share Codex task observations and recheck visibility after asynchronous hook reads.
 // 8.1: sort by cached descendant priority without materializing hidden helper rows.
 // 7.5: supply terminal lifetime and reported turn timestamps to subagent tracking.
@@ -38,7 +45,7 @@
 
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, agents, terminals, terminalRows, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { appHome, agents, machines, terminals, terminalRows, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
 import { NativeEvents, helperTree, urgency } from "./native.js";
 import { FooterCache } from "./codex-status.js";
 import { CodexReplies } from "./codex-replies.js";
@@ -133,6 +140,25 @@ function mark(_t, status, compact = false) {
   return slot;
 }
 
+// Stop is a lifecycle event, not a successful outcome. Keep the two counts distinct.
+function nativeHint(counts) {
+  if (!counts) return "";
+  const parts = [];
+  if (counts.running) parts.push(counts.running + " running");
+  if (counts.stopped) parts.push(counts.stopped + " stopped in the last 20s");
+  return "Native subagents · " + parts.join(" · ");
+}
+
+function nativeBadge(t, counts) {
+  return h_flex().flex_none().items_center().gap(5).px(4).h(15).rounded(4)
+    .bg(t.accent + "14").text_size(11).line_height("14px").font_medium().text_color(t.foreground)
+    .tooltip(nativeHint(counts))
+    .when(counts.running > 0, el => el.child(h_flex().items_center().gap(3)
+      .child(div().size(6).rounded_full().bg(PB.working)).child(String(counts.running))))
+    .when(counts.stopped > 0, el => el.child(h_flex().items_center().gap(2)
+      .child(svg("mods/agents-pro/icons/check.svg").size(11).text_color(PB.done)).child(String(counts.stopped))));
+}
+
 // Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
 // each time: several copies of this mod share the store, and none may write over another's click.
 function helperChoices() {
@@ -163,21 +189,32 @@ export class AgentList {
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
 
-    this.native = new NativeEvents();
+    this.native = new NativeEvents(hc);
     if (persist) cx.timer.every(1000, cx => {
-      if (this.native.busy || !window()?.visible) return;
+      const now = Date.now();
+      const visible = !!window()?.visible;
+      if (this.repaintNative || (visible && this.nativeVisible === false)) {
+        this.repaintNative = false;
+        cx.notify();
+      }
+      this.nativeVisible = visible;
+      if (this.native.busy || (!visible && now - (this.lastNative ?? 0) < 5000)) return;
+      this.lastNative = now;
       this.native.busy = true;
       cx.spawn(async cx => {
         try {
-          const changed = await this.native.refresh(appHome() + "/data/agents-pro/native", Date.now(), terminals());
-          const local = window()?.visible && this.native.codex.sample(terminals(), panes(), terminalRows, [...this.native.events.values()], Date.now(), agents());
-          if (changed || local) cx.notify();
+          const online = new Set(machines().filter(m => m.layout === "ready").map(m => m.name));
+          const changed = await this.native.refresh(appHome() + "/data/agents-pro/native", Date.now(), terminals(), online);
+          if (changed) {
+            // Herdr can keep the previous frame if a render is interrupted.
+            this.repaintNative = true;
+            cx.notify();
+          }
         } finally { this.native.busy = false; }
       });
     });
     this.footers = new FooterCache(terminalRows);
-    this.replies = new CodexReplies(terminalRows, (t, pane, lines, now) =>
-      this.native.codex.remember(t, pane, lines, now));
+    this.replies = new CodexReplies(terminalRows);
     let sampleTick = false;
     if (persist) cx.timer.every(400, cx => {
       sampleTick = !sampleTick;
@@ -299,7 +336,8 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  row(t, a, session, members, now, byPriority, folded, forced) {
+  row(t, a, session, members, now, counts, folded, forced, width) {
+    const compact = Boolean(counts) && width < 240;
     const toggle = (_e, cx) => {
       cx.stop_propagation();
       saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
@@ -313,14 +351,14 @@ export class AgentList {
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     // Icon tile: brand color at ~11% fill + 45% border, Herdr's program icon on it; unknown agents get a plain tile
     const brand = brandOf(a);
-    const served = this.servers?.ports([a.address, ...members.filter(m => !m.native).map(m => m.terminal.address)]) ?? [];
+    const served = this.servers?.ports([a.address, ...members.map(m => m.terminal.address)]) ?? [];
     const tile = h_flex().id(`agent-icon-${a.address}`).size(28).flex_none().items_center().justify_center().rounded(7)
       .bg(brand ? brand + "1C" : t.background).border(1).border_color(brand ? brand + "73" : t.border)
       .child(pic ?? div().text_size(11).text_color(t.dim).child((a.program?.name ?? "?").slice(0, 1)))
       .when(members.length > 0 && !forced, icon => icon.on_click(toggle));
-    return agentCell(t, `agent-${a.address}`, a.focused, 46).px(8).gap(9).rounded(8).cursor_pointer()
+    return agentCell(t, `agent-${a.address}`, a.focused, 46).px(compact ? 5 : 8).gap(compact ? 5 : 9).rounded(8).cursor_pointer()
       .when(!a.focused && a.status === "blocked", el => el.bg(PB.blocked + "24"))
-      .tooltip([a.space_name, session, machine].filter(Boolean).join(" · "))
+      .tooltip([a.space_name, session, machine, compact && duration, nativeHint(counts)].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -336,7 +374,10 @@ export class AgentList {
           .when(Boolean(machine), el => el.child(div().flex_none().px(5).rounded(4).border_1().border_color(t.accent + "66")
             .bg(t.accent + "26").text_size(10).font_medium().line_height("14px").text_color(t.accent).child(machine)))
           .when(served.length > 0, el => el.child(this.serverBadge(a, served))))
-        .child(div().min_w(0).truncate().text_size(11.5).text_color(a.focused ? t.muted : t.dim).child(session)))
+        .child(h_flex().min_w(0).items_center().gap(5)
+          .when(Boolean(counts), el => el.child(nativeBadge(t, counts)))
+          .when(!compact || width >= 195, el => el.child(div().min_w(0).truncate().text_size(11.5)
+            .text_color(a.focused ? t.muted : t.dim).child(session)))))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
         .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
@@ -350,7 +391,7 @@ export class AgentList {
           cx => this.writeFlag("park", a.address, !a.parked, cx)))
         .when(!a.parked, el => el.child(this.rowButton(t, `pin-${a.address}`, a.pinned ? "pin-off" : "pin",
           a.pinned ? "Unpin" : "Pin to the top", cx => this.writeFlag("pin", a.address, !a.pinned, cx))))))
-      .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)));
+      .when(!compact && this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)));
   }
 
   // Web servers the agent (or a helper) started: a teal badge with only a globe, however many there are.
@@ -363,28 +404,23 @@ export class AgentList {
       .child(svg("mods/agents-pro/icons/globe.svg").size(10).flex_none());
   }
 
-  subRow(t, parent, { terminal: k, status, lines, native }, shown, listed) {
-    const selected = !native && k.address === shown;
-    const pic = native ? null : appIcon(k.program, 14, t);
-    const provider = native?.app === "codex" ? "Codex" : native?.app === "antigravity" ? "Antigravity" : "Claude Code";
-    const name = native ? (/^subagent$/i.test(native.role) ? provider : native.role)
-      : k.name || k.template || k.program?.name || k.app || "Agent";
-    const id = native ? `native-${parent}-${native.key}` : `helper-${parent}-${k.address}`;
+  subRow(t, parent, { terminal: k, status, lines }, shown, listed, counts) {
+    const selected = k.address === shown;
+    const pic = appIcon(k.program, 14, t);
+    const name = k.name || k.template || k.program?.name || k.app || "Agent";
+    const id = `helper-${parent}-${k.address}`;
     return agentCell(t, id, selected, 26).pl(28).pr(8).rounded(7).cursor_pointer()
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .when(Boolean(native), el => el
-        .tooltip(`${provider} · ${native.role} · ${native.ended ? "Stopped" : "Running"}\nOpen parent terminal`)
-        .child(div().flex_none().mr(6).px(4).rounded(4).bg(t.accent + "20").border_1()
-          .border_color(t.accent + "55").text_color(t.foreground).font_medium().text_size(10).line_height("14px").child("Subagent")))
       .child(div().flex_1().min_w(0).truncate().text_color(selected ? t.foreground : t.muted).child(name))
+      .when(Boolean(counts), el => el.child(div().mr(5).flex_none().child(nativeBadge(t, counts))))
       .child(mark(t, status, true));
   }
 
-  rows(t, rail) {
+  rows(t, rail, width) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
     const labels = new Map(all.map(k => [k.address, k.labels ?? {}]));
@@ -413,7 +449,7 @@ export class AgentList {
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
     if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(
       agentCell(t, `agent-${a.address}`, a.focused, 26, true).w(36).px(1).gap(3).rounded(6)
-      .tooltip(`${a.space_name} · ${titleFor(a)}`).on_click(() => run("pane.focus", { pane: a.pane }))
+      .tooltip([a.space_name, titleFor(a), nativeHint(helpers.counts(a.address))].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
       .child(mark(t, a.status, true))));
 
@@ -424,8 +460,8 @@ export class AgentList {
       const forced = kids.some(k => k.status === "blocked");
       // Until the person chooses, the layout's option decides; a helper that needs you always shows.
       const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
-      return [this.row(t, a, titleFor(a), kids, now, byPriority, folded, forced),
-        ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed)))];
+      return [this.row(t, a, titleFor(a), kids, now, helpers.counts(a.address), folded, forced, width),
+        ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, helpers.counts(k.terminal.address))))];
     };
     // The Parked folder: one row with the count and the most urgent state inside (a read done shows
     // nothing), open or closed as last left. Nothing comes out by itself, so the row carries the news.

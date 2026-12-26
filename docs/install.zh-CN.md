@@ -17,11 +17,13 @@
 | 只复制 mod，保留客户端配置 | `node install.mjs --without-subagents` |
 | 复制 mod 并配置本机 subagent 跟踪，另需 Python 3.11 或更新版本 | `node install.mjs` |
 
-添加钩子后，请新开本机 agent 会话。只复制 mod 会保留已有钩子。即使没有钩子，侧栏仍可能从可见的 Codex 窗格识别 subagent。
+在 macOS 上，默认安装会为还没有配置目录的客户端各保留一次补装机会。Agents Pro 检测到本机程序和配置目录后自动尝试补装。使用 `--without-subagents` 或 `--remove-subagents` 会取消待补装项。手动复制文件不会新增补装项。
+
+添加钩子后，请从 Herdr 新建菜单启动新会话。只复制 mod 会保留已有钩子。远程自动安装默认开启。若未保存过偏好，使用 `--without-subagents` 或 `--remove-subagents` 会将它设为关闭。在设置的 [Remote machines](subagents.zh-CN.md#codex-和远程跟踪) 中可修改开关或逐台配置远程钩子。卸载本机 mod 前，请先在那里移除远程钩子。列表不会根据屏幕文字推断子代理状态。
 
 ## 布局设置
 
-安装程序只复制文件和配置所选的钩子。首次安装还需要让当前布局使用 Agents Pro。修改自定义布局前，请备份布局文件。
+首次安装还需要让当前布局使用 Agents Pro。修改自定义布局前，请备份布局文件。
 
 1. 如果你使用 Herdr 自带的 `main` 布局，请运行下面的命令复制一份。
    `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`
@@ -42,7 +44,7 @@
 
 - **检查通过，侧栏仍是原样。** 确认 Herdr 正在使用刚编辑的布局。检查命令只渲染默认布局。
 - **收到两条通知。** 核对布局最外层的 `toast`。辅助进程超时时，Herdr 也会保留原生通知。
-- **看不到 subagent。** 展开主行的小箭头。[检查本机客户端配置](subagents.zh-CN.md)。`hc` 子终端不依赖这些钩子。
+- **看不到 subagent。** 查看所属会话的数字标识。[检查运行客户端的机器上的钩子](subagents.zh-CN.md)。`hc` 子终端不依赖这些钩子。
 
 ## 升级
 

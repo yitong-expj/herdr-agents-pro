@@ -17,11 +17,13 @@ Install [Herdr desktop](https://herdr.dev) on this computer first. To have an ag
 | Copy the mod and leave client settings untouched | `node install.mjs --without-subagents` |
 | Copy the mod and set up local subagent tracking (also requires Python 3.11+) | `node install.mjs` |
 
-If you added hooks, start new local agent sessions. The copy-only option leaves existing hooks in place. The sidebar can still recognize [visible Codex task markers](subagents.md#codex-fallback).
+On macOS, default setup also schedules one attempt for each client without a configuration folder. Agents Pro finishes setup when it sees both the local client and its folder. Either optional flag cancels pending setup. A manual file copy cannot schedule it.
+
+Start a new session from the Herdr menu after adding hooks. Copy-only installs leave existing hooks in place. Remote auto-installation defaults to on. If no preference exists, `--without-subagents` and `--remove-subagents` set it to off. To change it, open [Remote machines](subagents.md#codex-and-remote-tracking) in Settings. Remove those hooks there before uninstalling the local mod. The list does not infer subagent state from screen text.
 
 ## Layout
 
-The installer copies files and sets up the hooks you selected. On first install, connect the mod to your active layout. Back up any custom layout before editing it.
+On first install, connect the mod to your active layout. Back up any custom layout before editing it.
 
 1. If you use the built-in `main` layout, run this command to work on a copy.
    `herdr-app do layout.clone '{"name":"main","as":"my-main"}'`
@@ -42,7 +44,7 @@ The installer copies files and sets up the hooks you selected. On first install,
 
 - **The check passes but the sidebar looks the same.** Confirm Herdr is using the layout you edited. The check only renders the default layout.
 - **Two notifications appear.** Check the top-level `toast` field. Herdr also keeps its notice if the helper times out.
-- **A subagent is missing.** Expand its parent and [check the client configuration](subagents.md). An `hc` child terminal works independently of these hooks.
+- **A subagent is missing.** Look for counts on the owning row and [check hooks on the machine running the client](subagents.md). An `hc` child terminal works independently of these hooks.
 
 ## Upgrade
 

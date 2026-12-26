@@ -1,5 +1,9 @@
-// Updated: 2026-12-23 22:28
-// Version: 1.5
+// Updated: 2026-12-26 15:01
+// Version: 3.2
+// 3.2: verify installer opt-outs retain a disabled remote preference.
+// 3.1: exercise the deferred installer in disposable homes.
+// 2.2: expose a user-installed interpreter inside isolated test homes.
+// 2.1: check Python fallback and run the writer tests with a compatible interpreter.
 // 1.5: verify cleanup, reinstall, partial edits and stable third-party trust positions.
 // 1.4: cover guarded Antigravity installs, coexistence and opt-out.
 // 1.3: cover unattended installation, repeat installs and refusal of disabled or altered hooks.
@@ -7,16 +11,17 @@
 // 1.1: exercise the click path and the offline trust writer in disposable homes.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { reviewSnapshot } from "../mods/agents-pro/hook-status.js";
+import { findPython } from "../installer/python.mjs";
 
 const base = new URL("../mods/agents-pro/", import.meta.url);
 const runtime = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"].find(existsSync);
-const python = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"].find(existsSync);
+const python = findPython(homedir());
 const other = { type: "command", command: "echo other", statusMessage: "Reporting status to Orca" };
 
 function fixture(t) {
@@ -27,6 +32,10 @@ function fixture(t) {
   const script = dir + "native-event.mjs";
   mkdirSync(dir, { recursive: true });
   mkdirSync(home + "/.codex");
+  if (python?.startsWith(join(homedir(), ".local/bin/"))) {
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    symlinkSync(python, join(home, ".local/bin/python3"));
+  }
   for (const file of ["native-event.mjs", "trust-codex.py"]) {
     copyFileSync(new URL("helper/" + file, base), dir + file);
   }
@@ -53,7 +62,27 @@ function fixture(t) {
   return { home, app, config, file, script, hooks, save, text, report, exec, run };
 }
 
-const skip = !runtime || !python || spawnSync(python, ["-ISB", "-c", "import tomllib"]).status !== 0;
+const skip = !runtime || !python;
+
+test("Python selection skips incompatible interpreters and unrelated executables", t => {
+  const home = mkdtempSync(join(tmpdir(), "herdr python-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const bin = join(home, ".local/bin");
+  mkdirSync(bin, { recursive: true });
+  for (const name of ["python3.9", "python3.10", "python3.12", "python3.14", "python3.14-config"]) {
+    writeFileSync(join(bin, name), "");
+  }
+  const tried = [];
+  const chosen = findPython(home, file => {
+    tried.push(file);
+    return file === join(bin, "python3.12");
+  });
+  assert.equal(chosen, join(bin, "python3.12"));
+  assert.deepEqual(tried, ["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3",
+    join(bin, "python3"), join(bin, "python3.14"), join(bin, "python3.12")]);
+  assert.equal(findPython(home, () => true), "/opt/homebrew/bin/python3");
+  assert.equal(findPython(home, () => false), undefined);
+});
 
 const installer = fileURLToPath(new URL("../install.mjs", import.meta.url));
 function install(f, ...args) {
@@ -299,4 +328,46 @@ test("agy installer needs a CLI home, preserves other integrations and respects 
   writeFileSync(path, JSON.stringify(installed));
   assert.equal(install(f).status, 0);
   assert.equal(readFileSync(path, "utf8"), JSON.stringify(installed));
+});
+
+function deferred(f, ...ids) {
+  return f.exec(process.execPath, [join(f.app, "mods/agents-pro/helper/first-run.mjs"), ...ids]).code;
+}
+
+test("late installation configures three local clients once, including verified Codex trust", { skip }, t => {
+  const f = fixture(t);
+  rmSync(join(f.home, ".codex"), { recursive: true });
+  const ids = ["claude", "codex", "antigravity"];
+  assert.equal(install(f).status, 0);
+  assert.equal(deferred(f, ...ids), 0);
+  for (const dir of [".claude", ".codex", ".gemini/antigravity-cli"]) mkdirSync(join(f.home, dir), { recursive: true });
+  assert.equal(deferred(f, ...ids), 0);
+  assert.equal(f.report(), null);
+  const claude = join(f.home, ".claude/settings.json");
+  assert.ok(JSON.parse(readFileSync(claude)).hooks.SubagentStart);
+  assert.ok(JSON.parse(readFileSync(join(f.home, ".gemini/config/hooks.json")))["agents-pro"].Stop);
+  rmSync(claude);
+  rmSync(f.file);
+  assert.equal(deferred(f, ...ids), 0);
+  assert.equal(existsSync(claude) || existsSync(f.file), false);
+});
+
+test("disabled clients, copy only and uninstall prevent deferred hook registration", { skip }, t => {
+  const f = fixture(t);
+  assert.equal(install(f).status, 0);
+  const path = join(f.home, ".claude/settings.json");
+  mkdirSync(join(f.home, ".claude"));
+  writeFileSync(path, '{"disableAllHooks":true}');
+  assert.equal(deferred(f, "claude"), 0);
+  assert.equal(readFileSync(path, "utf8"), '{"disableAllHooks":true}');
+  rmSync(join(f.home, ".claude"), { recursive: true });
+  for (const flag of ["--without-subagents", "--remove-subagents"]) {
+    assert.equal(install(f).status, 0);
+    assert.equal(install(f, flag).status, 0);
+    assert.equal(readFileSync(join(f.app, "data/agents-pro/remote-auto"), "utf8"), "off");
+    mkdirSync(join(f.home, ".claude"));
+    assert.equal(deferred(f, "claude"), 0);
+    assert.equal(existsSync(path), false);
+    rmSync(join(f.home, ".claude"), { recursive: true });
+  }
 });
